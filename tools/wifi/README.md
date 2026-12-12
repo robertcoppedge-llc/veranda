@@ -1,4 +1,4 @@
-# Building this branch (robert/wifi)
+# Building this branch (wifi)
 
 This branch is a local working copy of Veranda 1.0.8 (https://github.com/veranda-x16/veranda, MIT, Marcin Spoczynski) for the Wi-Fi work. The remote `upstream` has its push address set to `DISABLED`. Nothing is pushed anywhere. Our own files are in `tools/wifi/`, `docs/wifi-phase2-plan.md`, `.gitattributes` and `.vscode/tasks.json`; no upstream file is changed.
 

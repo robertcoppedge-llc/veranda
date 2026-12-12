@@ -1,8 +1,8 @@
-> This branch (robert/wifi) is Robert Coppedge's addition, written with AI assistance (Robert directs it, an AI agent writes the code). It is offered to Veranda's author for review only; he is free to take, rewrite by hand or ignore any of it. See docs/wifi-FOR-MARCIN.md.
+> This branch (wifi) is Robert Coppedge's addition, written with AI assistance (Robert directs it, an AI agent writes the code). It is offered to Veranda's author for review only; he is free to take, rewrite by hand or ignore any of it. See docs/wifi-FOR-MARCIN.md.
 
 # Veranda Wi-Fi, phase 2 plan
 
-Written 2026-12-12 (Chicago time). Branch `robert/wifi` of the local Veranda copy at `D:\Vintage\src\veranda-x16`, which starts from the v1.0.8 tag (commit b689686, build b65716c). Nothing here has been run on the board. What was read in source or docs is marked as read; guesses are marked as guesses.
+Written 2026-12-12 (Chicago time). Branch `wifi` of the local Veranda copy at `D:\Vintage\src\veranda-x16`, which starts from the v1.0.8 tag (commit b689686, build b65716c). Nothing here has been run on the board. What was read in source or docs is marked as read; guesses are marked as guesses.
 
 Phase 1 (Veranda on the SD card) works, Robert tested it on 2026-12-12. Phase 3 (remote deploy and smoke tests from the laptop) is later and only touched in the last section.
 
@@ -71,7 +71,7 @@ Next check, no code (Robert on the board, in Veranda's Term, which finds the mod
 
 ### Where it lives
 
-- A new program `apps/wifi/` on branch `robert/wifi`, a Veranda application in C like `apps/term` and `apps/about` (made from the SDK's `template/c` with `newapp.py`): `app.hdr`, `Makefile`, icon files, `wifi.c` (window, list, dialogs), `zim.c` (the modem conversation), `README.md`, and the manual page `docs/manual/Wi-Fi.md`.
+- A new program `apps/wifi/` on branch `wifi`, a Veranda application in C like `apps/term` and `apps/about` (made from the SDK's `template/c` with `newapp.py`): `app.hdr`, `Makefile`, icon files, `wifi.c` (window, list, dialogs), `zim.c` (the modem conversation), `README.md`, and the manual page `docs/manual/Wi-Fi.md`.
 - **No upstream file is patched.** Upstream's `tools/mkdist.sh` lists every program by hand (`app apps/term ...`). Our `tools/wifi/build.sh` builds the package with the unmodified `mkdist.sh`, then builds `apps/wifi` against the SDK that `mkdist.sh` left in its work folder, copies the program into `VERANDA/APPS/Internet/` and runs `tools/mkmanifest.py` again (the way `tools/ci/build.sh` does) so `UPDATE.LST` lists it. Upstream merges stay clean. If Marcin wants the app, the upstream change is one `app` line.
 - Licence: MIT, our own code with Robert's copyright line; anything derived from the template or from Veranda's own source keeps Marcin Spoczynski's MIT notice in that file and goes into the credits (below).
 

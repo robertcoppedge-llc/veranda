@@ -52,7 +52,7 @@ make -s api
 # tools/ci/build.sh), the work files apart from it
 MKDIST_WORK="$SCRATCH/work" MKDIST_SHOP=${MKDIST_SHOP:-split} tools/mkdist.sh "$SCRATCH/pkg" > "$SCRATCH/mkdist.log" 2>&1 || { tail -30 "$SCRATCH/mkdist.log"; exit 1; }
 grep '^mkdist: ' "$SCRATCH/mkdist.log" | sed 's/^/  /'
-# (robert/wifi) our programs, not in upstream's mkdist.sh: built against the SDK mkdist made,
+# (wifi) our programs, not in upstream's mkdist.sh: built against the SDK mkdist made,
 # put into the package, then UPDATE.LST written again so Veranda Update knows them
 if [ -d apps/wifi ]; then        # (not in a build of an upstream tag)
 	W="$SCRATCH/work/b/wifi"

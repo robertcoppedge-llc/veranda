@@ -52,6 +52,16 @@ make -s api
 # tools/ci/build.sh), the work files apart from it
 MKDIST_WORK="$SCRATCH/work" MKDIST_SHOP=${MKDIST_SHOP:-split} tools/mkdist.sh "$SCRATCH/pkg" > "$SCRATCH/mkdist.log" 2>&1 || { tail -30 "$SCRATCH/mkdist.log"; exit 1; }
 grep '^mkdist: ' "$SCRATCH/mkdist.log" | sed 's/^/  /'
+# (robert/wifi) our programs, not in upstream's mkdist.sh: built against the SDK mkdist made,
+# put into the package, then UPDATE.LST written again so Veranda Update knows them
+if [ -d apps/wifi ]; then        # (not in a build of an upstream tag)
+	W="$SCRATCH/work/b/wifi"
+	mkdir -p "$W"
+	make -s -C apps/wifi all SDK="$SCRATCH/work/sdk" OUT="$W" > "$W/build.log" 2>&1 || { tail -30 "$W/build.log"; exit 1; }
+	cp "$W/Veranda Wi-Fi.cvt" "$SCRATCH/pkg/VERANDA/APPS/Internet/Veranda Wi-Fi.cvt"
+	python3 -I -B tools/mkmanifest.py "$SCRATCH/pkg" --build "$VERANDA_BUILD" --date "$VERANDA_DATE" 	--version "${VERANDA_VERSION:-$(cat VERSION)}" --note "$(git log -1 --format=%s | cut -c1-300)" > /dev/null
+	echo "  build: Veranda Wi-Fi.cvt ($(stat -c %s "$W/Veranda Wi-Fi.cvt") bytes) in VERANDA/APPS/Internet; UPDATE.LST: $(grep -c '^file ' "$SCRATCH/pkg/VERANDA/UPDATE.LST") files"
+fi
 OUT="$REPO/build/$OUTNAME"
 rm -rf "$OUT"
 mkdir -p "$OUT/kernel"

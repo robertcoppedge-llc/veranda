@@ -1,0 +1,16 @@
+# The program's header: what the desktop knows about it (tools/vpack.py
+# reads this file and lists every key; "vpack.py --check" checks the result)
+name        = Veranda Wi-Fi
+class       = VerandaWiFi
+version     = 1.0
+author      = Robert Coppedge
+description = Wi-Fi for the card's modem: scan, join, hidden networks, known networks, status.
+mode        = 640x480
+# the Veranda it needs: 10 is the API level of the SDK this was made with
+api         = 10
+# the icons: black and white (24 x 21), colour (32 x 32), small (16 x 16)
+icon        = icon.pbm
+icon3       = icon.txt
+icon16      = small.txt
+# its tile on the Veranda Look 2 desktop
+tile        = tile.txt

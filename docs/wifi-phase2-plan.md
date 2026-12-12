@@ -1,3 +1,5 @@
+> This branch (robert/wifi) is Robert Coppedge's addition, written with AI assistance (Robert directs it, an AI agent writes the code). It is offered to Veranda's author for review only; he is free to take, rewrite by hand or ignore any of it. See docs/wifi-FOR-MARCIN.md.
+
 # Veranda Wi-Fi, phase 2 plan
 
 Written 2026-12-12 (Chicago time). Branch `robert/wifi` of the local Veranda copy at `D:\Vintage\src\veranda-x16`, which starts from the v1.0.8 tag (commit b689686, build b65716c). Nothing here has been run on the board. What was read in source or docs is marked as read; guesses are marked as guesses.

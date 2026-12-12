@@ -1,0 +1,1144 @@
+/* Veranda Dev (phase 3, branch wifi): the laptop pushes a build to the X16
+   and starts it there. PUSH only: the X16 listens while this program is
+   open (Zimodem's server side: ATA<port>), and never asks the laptop for
+   anything unless the opt-in setting "poll" is turned on (off by default;
+   not built yet: the setting is kept and shown).
+
+   The protocol (docs/wifi-phase3-notes.md), lines ending in LF, after the
+   laptop's connection is taken (only from the paired laptop's address):
+     X16:    VDEV1 last=<project> result=<0|1>
+     laptop: AUTH <token>                    -> OK | ERR (hung up)
+             PUT <project> <file> <size> <crc32 hex>
+                                             -> GO | ERR <why>; then the bytes in
+                                                chunks of 1024, each -> ACK <bytes so far>;
+                                                at the end -> OK <crc32> | ERR crc
+             RUN <project> <file>            -> OK run | ERR <why>; then the X16
+                                                hangs up and BASIC runs it (Veranda kept)
+             GET [<project>]                 -> DATA <size> <crc32> + the bytes of
+                                                /DEV/<project>/RESULT.TXT | NONE
+             STAT                            -> OK ip=.. last=.. result=..
+             BYE                             -> OK bye, hung up
+   Files go to /DEV/<project>/. A PRG must load at $0801 and be 38,657
+   bytes at most (Veranda's shell's limit beside the kept Veranda).
+
+   The modem: Zimodem's command mode as Veranda Term's tcp.c drives it on
+   the real card (ATE0V1X1Q0&M&D, ATS40=254S45=0, ATF3: a packet
+   "[ id size crc8 ]" for each XON, ATT<n> to send; MIT, Copyright (c)
+   2026 Marcin Spoczynski, rewritten here for one incoming connection).
+   Running the program: Veranda's shell's way (shell/prg.c: ToBASIC with
+   TOBASIC_KEEP and BASIC's EXEC from bank RB at $BF00, same licence and
+   author), and START.REQ brings this program back when Veranda returns.
+   Made from the SDK's template/c with tools/newapp.py (same licence).
+   Everything else: MIT, Copyright (c) 2026 Robert Coppedge. Written with
+   AI assistance. */
+#include <string.h>
+#include <stdlib.h>
+#include <veranda.h>
+#include <vr.h>
+#include <theme.h>
+#include <vrwin.h>
+#include <vralert.h>
+#include <vrpath.h>
+#include <vrser.h>
+
+#define APP_NAME "Veranda Dev"
+#define APP_PATH "/VERANDA/APPS/Internet/Veranda Dev"
+#define MAXPRG   38657UL                /* $0801 to $9EFF with the 2-byte address (shell/prg.c) */
+#define MAXFILE  0x80000UL              /* any other file: 512 KB */
+#define CHUNK    1024
+#define XON      0x11
+extern const unsigned char vr_icon[128];
+
+/*---------------------------------------------------------------- settings */
+static char laptop[16], token[12], last[17];
+static unsigned int port = 6464;
+static unsigned char poll;
+static const char cfgname[] = "DEV.CFG";
+
+static void cfg_save(void)
+{
+    static char b[100];
+    unsigned char h;
+    strcpy(b, "laptop=");
+    strcat(b, laptop);
+    strcat(b, "\ntoken=");
+    strcat(b, token);
+    strcat(b, "\nport=");
+    utoa(port, b + strlen(b), 10);
+    strcat(b, "\npoll=");
+    strcat(b, poll ? "1" : "0");
+    strcat(b, "\nlast=");
+    strcat(b, last);
+    strcat(b, "\n");
+    vr_cd(VR_DATA);
+    h = FOpen((void *)cfgname, 'w');
+    if (h >= 2) {
+        FWrite(h, b, strlen(b));
+        FClose(h);
+    }
+}
+
+static void new_token(void)
+{
+    static const char abc[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    unsigned char i;
+    srand(ser_frames * 251u + *(volatile unsigned char *)0x9F37 + (unsigned int)(*(volatile unsigned char *)0x9F20) * 7u);
+    for (i = 0; i < 6; ++i)
+        token[i] = abc[rand() & 31];
+    token[6] = 0;
+}
+
+static void cfg_load(void)
+{
+    static char b[120];
+    unsigned char h, n, i, s;
+    char *v;
+    vr_cd(VR_DATA);
+    h = FOpen((void *)cfgname, 'r');
+    n = 0;
+    if (h >= 2) {
+        n = (unsigned char)FRead(h, b, sizeof b - 1);
+        FClose(h);
+    }
+    b[n] = 0;
+    for (i = s = 0; i <= n; ++i)
+        if (b[i] == 10 || b[i] == 13 || b[i] == 0) {
+            b[i] = 0;
+            v = strchr(b + s, '=');
+            if (v) {
+                *v++ = 0;
+                if (!strcmp(b + s, "laptop")) strncpy(laptop, v, sizeof laptop - 1);
+                else if (!strcmp(b + s, "token")) strncpy(token, v, sizeof token - 1);
+                else if (!strcmp(b + s, "port")) port = atoi(v);
+                else if (!strcmp(b + s, "poll")) poll = *v == '1';
+                else if (!strcmp(b + s, "last")) strncpy(last, v, sizeof last - 1);
+            }
+            s = i + 1;
+        }
+    if (!port)
+        port = 6464;
+    if (strlen(token) < 4) {
+        new_token();
+        cfg_save();
+    }
+}
+
+/*---------------------------------------------------------------- window */
+static struct vrwin win = { 6, 4, 68, 52, 0, 2, VW_CLOSE | VW_FRAME | VW_SHADOW };
+static unsigned int left, right, top, bottom;
+static char ip[16], msg[80];
+#define NLOG 9
+static char logl[NLOG][64];
+static unsigned char nlog;
+enum { E_NONE, E_LAPTOP };
+static unsigned char entry;
+static char ebuf[16];
+static unsigned char elen;
+
+static void text(const char *s, unsigned int x, unsigned int y)
+{
+    WPutString((void *)s, x, y);
+}
+
+static void clear(unsigned int y0, unsigned int y1)
+{
+    SetPattern(0);
+    WRectangle(left + 1, y0, right - 1, y1);
+}
+
+static void draw_head(void)
+{
+    static char l[90];
+    UseFont(FONT_UI);
+    clear(top + 4, top + 74);
+    currentMode = SET_BOLD;
+    strcpy(l, "Listening on ");
+    strcat(l, ip[0] ? ip : "(address not known yet)");
+    strcat(l, " port ");
+    utoa(port, l + strlen(l), 10);
+    text(l, left + 12, top + 16);
+    currentMode = 0;
+    strcpy(l, "Laptop: ");
+    strcat(l, laptop[0] ? laptop : "any home address, the first to give the token is paired");
+    text(l, left + 12, top + 32);
+    strcpy(l, "Token: ");
+    strcat(l, token);
+    strcat(l, "      Push only. Polling the laptop: ");
+    strcat(l, poll ? "on (not built yet)" : "off");
+    text(l, left + 12, top + 46);
+    text("Builds go to /DEV/<project>/. A PRG must load at $0801, 38,657 bytes at most.", left + 12, top + 60);
+    UseSystemFont();
+}
+
+static void draw_log(void)
+{
+    unsigned char i;
+    UseFont(FONT_UI);
+    clear(top + 78, bottom - 48);
+    for (i = 0; i < nlog; ++i)
+        text(logl[i], left + 12, top + 92 + i * 14);
+    UseSystemFont();
+}
+
+static void draw_msg(void)
+{
+    static char l[60];
+    UseFont(FONT_UI);
+    clear(bottom - 44, bottom - 2);
+    if (entry) {
+        strcpy(l, "Laptop's address (empty: pair with the next): ");
+        strcat(l, ebuf);
+        strcat(l, "_");
+        currentMode = SET_BOLD;
+        text(l, left + 12, bottom - 30);
+        currentMode = 0;
+        text("Return keeps it, Esc cancels", left + 12, bottom - 16);
+    } else {
+        text(msg, left + 12, bottom - 30);
+        text("L laptop's address   T new token   P polling on/off   Q quit", left + 12, bottom - 16);
+    }
+    UseSystemFont();
+}
+
+static void event(const char *s)
+{
+    if (nlog == NLOG) {
+        memmove(logl[0], logl[1], sizeof logl[0] * (NLOG - 1));
+        --nlog;
+    }
+    strncpy(logl[nlog], s, sizeof logl[0] - 1);
+    logl[nlog][sizeof logl[0] - 1] = 0;
+    ++nlog;
+    draw_log();
+#ifdef DEV_TEST
+    {
+        static char t[80];
+        strcpy(t, "VDEV ");
+        strncat(t, s, 70);
+        LogText(t);
+    }
+#endif
+}
+
+static void say(const char *s)
+{
+    strncpy(msg, s, sizeof msg - 1);
+    draw_msg();
+}
+
+/*---------------------------------------------------------------- CRCs */
+static unsigned long crc32t[256];
+static unsigned char crc8t[256];
+static void crc_init(void)
+{
+    unsigned int i;
+    unsigned char k, c;
+    unsigned long v;
+    for (i = 0; i < 256; ++i) {
+        v = i;
+        for (k = 8; k; --k)
+            v = (v & 1) ? (v >> 1) ^ 0xEDB88320UL : v >> 1;
+        crc32t[i] = v;
+        c = (unsigned char)i;
+        for (k = 8; k; --k)
+            c = (c & 1) ? (c >> 1) ^ 0x8C : c >> 1;
+        crc8t[i] = c;
+    }
+}
+static unsigned long crc32_add(unsigned long c, const unsigned char *p, unsigned int n)
+{
+    while (n--)
+        c = crc32t[(unsigned char)c ^ *p++] ^ (c >> 8);
+    return c;
+}
+static void hex32(unsigned long v, char *o)
+{
+    static const char hx[] = "0123456789abcdef";
+    signed char i;
+    for (i = 7; i >= 0; --i) {
+        o[i] = hx[(unsigned char)v & 15];
+        v >>= 4;
+    }
+    o[8] = 0;
+}
+
+/*---------------------------------------------------------------- the modem */
+enum { M_OFF, M_SYNC, M_RUN, M_GONE };
+enum { OP_NONE, OP_CMD, OP_SEND, OP_PULL };
+static unsigned char mst, bank, uart, op, sreply;
+static char q[8][40];
+static unsigned char qn, qi;
+static unsigned int t0;
+static unsigned char rx[64];
+static char nl[64];
+static unsigned char nlen;
+static unsigned char pst, pcrc;         /* a packet's payload coming */
+static unsigned int pid, pwant, plen;
+static unsigned char stage[256];
+static unsigned int cid, pend_cid;      /* the session's channel; the one being checked */
+static char peer[16];
+static unsigned char session, authed, hang_after, run_after, result_sent;
+static unsigned char txbuf[2400];
+static unsigned int txh, txt, sendn;
+
+static void sendstr(const char *s)
+{
+    while (*s)
+        ser_byte(*s++);
+}
+
+static void add(const char *s)
+{
+    if (qn < 8)
+        strcpy(q[qn++], s);
+}
+
+static void add_num(const char *s, unsigned int n)
+{
+    static char b[24];
+    strcpy(b, s);
+    utoa(n, b + strlen(b), 10);
+    add(b);
+}
+
+static void out(const char *s)          /* a protocol line to the laptop */
+{
+    unsigned int n = strlen(s);
+    if (txh + n + 1 <= sizeof txbuf) {
+        memcpy(txbuf + txh, s, n);
+        txh += n;
+        txbuf[txh++] = 10;
+    }
+}
+
+static void session_start(void);
+static void session_end(void);
+static void do_run(void);
+
+static void cmd_done(unsigned char ok)
+{
+    const char *c = q[qi - 1];
+    op = OP_NONE;
+    if (c[2] == 'C' && c[3] == '0' && !c[4]) {       /* ATC0 answered: the peer is known */
+        if (laptop[0] && strcmp(peer, laptop)) {
+            strcpy(msg, "Refused a connection from ");
+            strcat(msg, peer[0] ? peer : "?");
+            event(msg);
+            add_num("ATH", pend_cid);
+            pend_cid = 0;
+        } else if (ok)
+            session_start();
+    }
+    if (c[2] == 'H' && run_after && qi == qn) {
+        qn = qi = 0;
+        do_run();
+    }
+    if (qi == qn)
+        qn = qi = 0;
+}
+
+static unsigned int lnum(const char *s)
+{
+    unsigned int v = 0;
+    while (*s == ' ')
+        ++s;
+    while (*s >= '0' && *s <= '9')
+        v = v * 10 + (*s++ - '0');
+    return v;
+}
+
+static void proto_byte(unsigned char c);
+
+static void header(void)
+{
+    unsigned int v[4];
+    unsigned char n = 0, i = 1;
+    while (n < 4) {
+        while (nl[i] == ' ')
+            ++i;
+        if (nl[i] < '0' || nl[i] > '9')
+            break;
+        v[n] = 0;
+        while (nl[i] >= '0' && nl[i] <= '9')
+            v[n] = v[n] * 10 + (nl[i++] - '0');
+        ++n;
+    }
+    if (op == OP_PULL)
+        op = OP_NONE;
+    if (n < 3)
+        return;
+    pid = v[0];
+    pwant = v[1];
+    pcrc = (unsigned char)v[2];
+    plen = 0;
+    if (pwant && pwant <= 256)
+        pst = 1;
+}
+
+static void packet(void)
+{
+    unsigned char c = 0;
+    unsigned int i;
+    pst = 0;
+    for (i = 0; i < plen; ++i)
+        c = crc8t[c ^ stage[i]];
+    if (c != pcrc) {
+        event("A packet failed its CRC-8: the session is dropped.");
+        hang_after = 1;
+        return;
+    }
+    if (!session || pid != cid)
+        return;
+    for (i = 0; i < plen; ++i)
+        proto_byte(stage[i]);
+}
+
+static void line_in(void)
+{
+    char *p;
+    nl[nlen] = 0;
+    if (!nlen)
+        return;
+    if (mst == M_SYNC) {
+        if (!strcmp(nl, "OK")) sreply = 1;
+        else if (!strcmp(nl, "ERROR")) sreply = 2;
+        return;
+    }
+    if (nl[0] == '[') {
+        header();
+        return;
+    }
+    if (!strcmp(nl, "OK") || !strcmp(nl, "ERROR")) {
+        if (op == OP_SEND) {
+            op = OP_NONE;
+            txt += sendn;
+            if (txt == txh)
+                txt = txh = 0;
+        } else if (op == OP_CMD)
+            cmd_done(nl[0] == 'O');
+        return;
+    }
+    if (!memcmp(nl, "CONNECTED ", 10)) {
+        if (lnum(nl + 10) == pend_cid) {
+            p = strchr(nl + 10, ' ');
+            if (p) {
+                strncpy(peer, p + 1, sizeof peer - 1);
+                p = strchr(peer, ':');
+                if (p)
+                    *p = 0;
+            }
+        }
+        return;
+    }
+    if (!memcmp(nl, "CONNECT", 7)) {
+        if (!session && !pend_cid) {
+            pend_cid = lnum(nl + 7);
+            peer[0] = 0;
+            add_num("ATC", pend_cid);
+            add("ATC0");
+        } else
+            add_num("ATH", lnum(nl + 7));   /* (one session at a time) */
+        return;
+    }
+    if (!memcmp(nl, "NO CARRIER", 10)) {
+        if (session && (lnum(nl + 10) == cid || !lnum(nl + 10)))
+            session_end();
+        if (op == OP_PULL)
+            op = OP_NONE;
+        return;
+    }
+    if (nl[0] >= '0' && nl[0] <= '9' && strchr(nl, '.') && qi && q[qi - 1][2] == 'I')
+        strncpy(ip, nl, sizeof ip - 1);
+}
+
+static void step(void)
+{
+    const char *c;
+    unsigned int n;
+    if (op != OP_NONE) {
+        if (ser_frames - t0 > (op == OP_PULL ? 30 : 240)) {
+            if (op == OP_CMD) {
+                event("The modem did not answer a command.");
+                cmd_done(0);
+            }
+            op = OP_NONE;
+            pst = 0;
+        }
+        return;
+    }
+    if (pst)
+        return;
+    if (qi < qn) {
+        c = q[qi++];
+        sendstr(c);
+        ser_byte(13);
+        op = OP_CMD;
+        t0 = ser_frames;
+        return;
+    }
+    if (session && txt < txh) {
+        n = txh - txt;
+        if (n > 250)
+            n = 250;
+        sendn = n;
+        sendstr("ATT");
+        {
+            static char b[6];
+            utoa(n, b, 10);
+            sendstr(b);
+        }
+        ser_byte(13);
+        for (; n; --n)
+            ser_byte(txbuf[txt + sendn - n]);
+        op = OP_SEND;
+        t0 = ser_frames;
+        return;
+    }
+    if (session && hang_after && txt == txh) {
+        hang_after = 0;
+        add_num("ATH", cid);
+        session_end();
+        return;
+    }
+    if (session || ser_frames - t0 > 30) {      /* (listening: an XON now and then lets the modem speak) */
+        ser_byte(XON);
+        op = OP_PULL;
+        t0 = ser_frames;
+    }
+}
+
+/*---------------------------------------------------------------- the protocol */
+static char pl[100];
+static unsigned char pll, ptrunc;
+static unsigned char fh;                /* the file being received */
+static unsigned long fsize, fgot, fcrc, fwant;
+static unsigned int chunk;
+static char proj[17], fname[17];
+
+static unsigned char okname(const char *s)
+{
+    unsigned char n = 0;
+    if (!*s || *s == '.')
+        return 0;
+    for (; *s; ++s, ++n)
+        if (n == 16 || !((*s >= 'A' && *s <= 'Z') || (*s >= 'a' && *s <= 'z') || (*s >= '0' && *s <= '9') || *s == '_' || *s == '-' || *s == '.'))
+            return 0;
+    return 1;
+}
+
+static unsigned char is_prg(const char *s)
+{
+    const char *e = strrchr(s, '.');
+    return e && (e[1] | 32) == 'p' && (e[2] | 32) == 'r' && (e[3] | 32) == 'g' && !e[4];
+}
+
+static unsigned char cd_proj(const char *p, unsigned char make)
+{
+    static char path[24];
+    if (ChDir("/DEV")) {
+        if (!make || (ChDir("/"), MkDir("DEV")) || ChDir("/DEV"))
+            return 1;
+    }
+    strcpy(path, "/DEV/");
+    strcat(path, p);
+    if (ChDir(path)) {
+        if (!make || MkDir((void *)p) || ChDir(path))
+            return 1;
+    }
+    return 0;
+}
+
+static unsigned char result_there(const char *p)
+{
+    unsigned char h;
+    if (!p[0] || cd_proj(p, 0))
+        return 0;
+    h = FOpen("RESULT.TXT", 'r');
+    if (h < 2)
+        return 0;
+    FClose(h);
+    return 1;
+}
+
+static void hello(void)
+{
+    static char b[60];
+    strcpy(b, "VDEV1 last=");
+    strcat(b, last[0] ? last : "-");
+    strcat(b, " result=");
+    strcat(b, result_there(last) ? "1" : "0");
+    out(b);
+}
+
+static void session_start(void)
+{
+    session = 1;
+    authed = 0;
+    cid = pend_cid;
+    pend_cid = 0;
+    pll = ptrunc = 0;
+    fh = 0;
+    txh = txt = 0;
+    strcpy(msg, "The laptop connected from ");
+    strcat(msg, peer);
+    event(msg);
+    hello();
+}
+
+static void session_end(void)
+{
+    if (fh) {
+        FClose(fh);
+        fh = 0;
+        FDelete(fname);
+    }
+    session = 0;
+    event("The connection ended.");
+#ifdef DEV_TEST
+    if (result_sent)
+        { LogText("VDEV TEST DONE"); asm("jmp $FFFF"); }
+#endif
+}
+
+static char *word(char **p)
+{
+    char *s = *p, *e;
+    while (*s == ' ')
+        ++s;
+    e = s;
+    while (*e && *e != ' ')
+        ++e;
+    if (*e)
+        *e++ = 0;
+    *p = e;
+    return s;
+}
+
+static unsigned long hexval(const char *s)
+{
+    unsigned long v = 0;
+    for (; *s; ++s)
+        v = (v << 4) | (*s <= '9' ? *s - '0' : (*s | 32) - 'a' + 10);
+    return v;
+}
+
+static void err(const char *s)
+{
+    static char b[80];
+    strcpy(b, "ERR ");
+    strcat(b, s);
+    out(b);
+    event(b);
+}
+
+static void c_put(char *p)
+{
+    char *a = word(&p), *b = word(&p), *s = word(&p), *c = word(&p);
+    static char m[80];
+    if (!okname(a) || !okname(b) || !*s || strlen(c) != 8) {
+        err("PUT <project> <file> <size> <crc32>: names of 1 to 16 letters, digits, - _ .");
+        return;
+    }
+    fwant = atol(s);
+    if (is_prg(b) && fwant > MAXPRG) {
+        err("too big: a PRG run beside Veranda may be 38657 bytes at most");
+        return;
+    }
+    if (fwant > MAXFILE) {
+        err("too big: 512 KB at most for a file");
+        return;
+    }
+    if (cd_proj(a, 1)) {
+        err("/DEV/<project> could not be made");
+        return;
+    }
+    strcpy(proj, a);
+    strcpy(fname, b);
+    fh = FOpen(fname, 'w');
+    if (fh < 2) {
+        fh = 0;
+        err("the file could not be written");
+        return;
+    }
+    fcrc = hexval(c);
+    fgot = 0;
+    chunk = 0;
+    fsize = 0xFFFFFFFFUL;
+    strcpy(m, "Receiving /DEV/");
+    strcat(m, a);
+    strcat(m, "/");
+    strcat(m, b);
+    event(m);
+    out("GO");
+    if (!fwant)
+        proto_byte(0);                  /* (an empty file: done at once) */
+}
+
+static void put_end(void)
+{
+    static char b[40];
+    unsigned long c = 0xFFFFFFFFUL;
+    unsigned int n;
+    FClose(fh);
+    fh = FOpen(fname, 'r');             /* the card's bytes, read back */
+    if (fh >= 2) {
+        while ((n = FRead(fh, stage, 256)) != 0 && n <= 256)
+            c = crc32_add(c, stage, n);
+        FClose(fh);
+    }
+    fh = 0;
+    c ^= 0xFFFFFFFFUL;
+    if (c != fcrc) {
+        FDelete(fname);
+        err("crc: the file on the card is not what was sent (deleted)");
+        return;
+    }
+    strcpy(b, "OK ");
+    hex32(c, b + 3);
+    out(b);
+    strcpy(b, "Received, CRC-32 ");
+    hex32(c, b + 17);
+    event(b);
+}
+
+static void c_run(char *p)
+{
+    char *a = word(&p), *b = word(&p);
+    unsigned char h;
+    unsigned long n = 0;
+    unsigned int k;
+    if (!okname(a) || !okname(b) || !is_prg(b)) {
+        err("RUN <project> <file.PRG>");
+        return;
+    }
+    if (cd_proj(a, 0) || (h = FOpen(b, 'r')) < 2) {
+        err("no such file in /DEV/<project>");
+        return;
+    }
+    stage[0] = stage[1] = 0;
+    while ((k = FRead(h, stage + (n ? 2 : 0), n ? 254 : 256)) != 0 && k <= 256) {
+        n += k;
+        if (n > MAXPRG)
+            break;
+    }
+    FClose(h);
+    if (n > MAXPRG) {
+        err("too big: 38657 bytes at most beside Veranda");
+        return;
+    }
+    if (stage[0] != 0x01 || stage[1] != 0x08) {
+        err("BASIC cannot RUN this: it does not load at $0801");
+        return;
+    }
+    FDelete("RESULT.TXT");
+    strcpy(proj, a);
+    strcpy(fname, b);
+    strcpy(last, a);
+    cfg_save();
+    out("OK run");
+    event("Running it: BASIC starts it; Veranda and Veranda Dev come back when it ends.");
+    run_after = 1;
+    hang_after = 1;
+}
+
+static void c_get(char *p)
+{
+    char *a = word(&p);
+    unsigned char h;
+    unsigned int n;
+    static char b[40];
+    if (!*a)
+        a = last;
+    if (!okname(a) || cd_proj(a, 0) || (h = FOpen("RESULT.TXT", 'r')) < 2) {
+        out("NONE");
+        return;
+    }
+    n = 0;
+    {
+        unsigned int k, at;
+        out("DATA 00000 00000000");     /* (filled in below) */
+        at = txh;
+        while (n < 2000 && (k = FRead(h, txbuf + at + n, 2000 - n > 256 ? 256 : 2000 - n)) != 0 && k <= 256)
+            n += k;
+        FClose(h);
+        strcpy(b, "DATA ");
+        utoa(n, b + 5, 10);
+        strcat(b, " ");
+        hex32(crc32_add(0xFFFFFFFFUL, txbuf + at, n) ^ 0xFFFFFFFFUL, b + strlen(b));
+        k = strlen(b);
+        memmove(txbuf + at - 20 + k + 1, txbuf + at, n);     /* the line made to fit */
+        txh = at - 20;
+        memcpy(txbuf + txh, b, k);
+        txh += k;
+        txbuf[txh++] = 10;
+        txh += n;
+    }
+    result_sent = 1;
+    event("RESULT.TXT sent to the laptop.");
+}
+
+static void proto_line(void)
+{
+    char *p = pl, *w;
+    static char b[60];
+    w = word(&p);
+    if (!authed) {
+        if (!strcmp(w, "AUTH") && !strcmp(word(&p), token)) {
+            authed = 1;
+            out("OK");
+            if (!laptop[0] && peer[0]) {
+                strcpy(laptop, peer);
+                cfg_save();
+                draw_head();
+                event("Paired with this laptop (its address is kept).");
+            }
+        } else {
+            err("auth: the token is wrong");
+            hang_after = 1;
+        }
+        return;
+    }
+    if (!strcmp(w, "PUT")) c_put(p);
+    else if (!strcmp(w, "RUN")) c_run(p);
+    else if (!strcmp(w, "GET")) c_get(p);
+    else if (!strcmp(w, "STAT")) {
+        strcpy(b, "OK ip=");
+        strcat(b, ip);
+        strcat(b, " last=");
+        strcat(b, last[0] ? last : "-");
+        strcat(b, result_there(last) ? " result=1" : " result=0");
+        out(b);
+    } else if (!strcmp(w, "BYE")) {
+        out("OK bye");
+        hang_after = 1;
+    } else
+        err("what? (AUTH PUT RUN GET STAT BYE)");
+}
+
+static void proto_byte(unsigned char c)
+{
+    static char b[20];
+    if (fh) {
+        if (fwant) {
+            FWrite(fh, &c, 1);          /* (the bytes come a packet at a time: see feed) */
+            ++fgot;
+            ++chunk;
+        }
+        if (fgot == fwant) {
+            put_end();
+            return;
+        }
+        if (chunk == CHUNK) {
+            chunk = 0;
+            strcpy(b, "ACK ");
+            ultoa(fgot, b + 4, 10);
+            out(b);
+        }
+        return;
+    }
+    if (c == 10) {
+        pl[pll] = 0;
+        if (!ptrunc && pll)
+            proto_line();
+        pll = ptrunc = 0;
+    } else if (c != 13) {
+        if (pll < sizeof pl - 1)
+            pl[pll++] = c;
+        else
+            ptrunc = 1;
+    }
+}
+
+/*---------------------------------------------------------------- serial */
+static unsigned char lastcr;
+static void tick(void)
+{
+    unsigned int n, i, t;
+    unsigned char c;
+    if (mst == M_OFF || mst == M_GONE)
+        return;
+    ser_wake();
+    if (mst == M_SYNC && ser_sync_new) {
+        ser_sync_new = 0;
+        nlen = 0;
+    }
+    while ((n = ser_get(rx, sizeof rx)) != 0) {
+        for (i = 0; i < n; ++i) {
+            if (pst) {
+                if (lastcr) {               /* "[ id n crc ]" CR LF: the packet's bytes start after the LF */
+                    lastcr = 0;
+                    if (rx[i] == 10 && !plen)
+                        continue;
+                }
+                t = n - i;
+                if (t > pwant - plen)
+                    t = pwant - plen;
+                memcpy(stage + plen, rx + i, t);
+                plen += t;
+                i += t - 1;
+                if (plen == pwant)
+                    packet();
+                continue;
+            }
+            c = rx[i];
+            if (c != 10 && c != 13)
+                lastcr = 0;
+            if (c == 10 && lastcr) {        /* the LF of a CR LF: the line has ended already */
+                lastcr = 0;
+            } else if (c == 10 || c == 13) {
+                lastcr = (c == 13);
+                line_in();
+                nlen = 0;
+            } else if (c >= 32 && c < 127 && nlen < sizeof nl - 1)
+                nl[nlen++] = c;
+        }
+        if (mst == M_SYNC)
+            break;
+    }
+    if (mst == M_SYNC) {
+        c = ser_sync_tick(sreply);
+        sreply = 0;
+        if (c == 1) {
+            mst = M_RUN;
+            add("ATE0V1X1Q0&M&D");
+            add("ATS40=254S45=0S0=1S41=0");
+            add("ATF3");
+            add("ATH");
+            add("ATI2");
+            add_num("ATA", port);
+            say("Listening. Push from the laptop: x16push <this X16's address> <files> --run");
+            {
+                static char b[30];
+                strcpy(b, "LISTENING ");
+                utoa(port, b + 10, 10);
+                event(b);
+            }
+        } else if (c == 2) {
+            mst = M_GONE;
+            say("The modem does not answer (115200 to 9600 baud).");
+        }
+        return;
+    }
+    step();
+    if (!qn && !op && ip[0] && nlog && !strncmp(logl[0], "LISTENING", 9)) {
+        strcpy(logl[0], "Listening (address shown above).");
+        draw_head();
+        draw_log();
+#if defined(DEV_TEST) && DEV_STOP == 1
+        LogText("VDEV TEST STOPPED");
+        asm("jmp $FFFF");
+#endif
+    }
+}
+
+static void modem_start(void)
+{
+    uart = ser_probe();
+    if (!uart)
+        return;
+    bank = BankAlloc(1);
+    if (!bank) {
+        uart = 0;
+        return;
+    }
+    ser_rxbank = bank;
+    intFirstVector = VR_FN(SerIrq);
+    asideVector = VR_FN(ser_aside);
+    ser_fast = 1;
+    if (ser_open(uart, ser_div(SER_X14, 1152), 0)) {
+        uart = 0;
+        return;
+    }
+    mst = M_SYNC;
+    ser_sync(SER_X14, 576);
+}
+
+static void modem_stop(unsigned char reset)
+{
+    if (mst == M_OFF)
+        return;
+    if (reset && mst == M_RUN) {
+        sendstr("ATZ\r");               /* the listener closed, the modem's saved settings back */
+        while (!ser_sent())
+            ;
+    }
+    ser_stop();
+    intFirstVector = 0;
+    asideVector = 0;
+    BankFree(bank);
+    mst = M_OFF;
+}
+
+/*---------------------------------------------------------------- running a program */
+static char script[120], ex1[20], ex2[12];
+static unsigned char rb;
+
+static void do_run(void)
+{
+    unsigned char h, save;
+    static char path[24];
+    modem_stop(1);
+    vr_cd(VR_DATA);                     /* START.REQ: the desktop starts this program again (shell/prg.c) */
+    h = FOpen("START.REQ", 'w');
+    if (h >= 2) {
+        FWrite(h, APP_PATH "\r", sizeof APP_PATH);
+        FClose(h);
+    }
+    strcpy(path, "/DEV/");
+    strcat(path, proj);
+    strcpy(script, "DOS\"CD:");
+    strcat(script, path);
+    strcat(script, "\"\rLOAD\"");
+    strcat(script, fname);
+    strcat(script, "\",8\rRUN\rDOS\"CD:/VERANDA\"\rLOAD\"RBOOT\",8\rRUN\r");
+    __asm__("sec");
+    __asm__("jsr $FF99");               /* MEMTOP: a = the RAM banks BASIC may use */
+    __asm__("sta %v", rb);
+    --rb;
+    __asm__("sei");
+    save = *(unsigned char *)0;
+    *(unsigned char *)0 = rb;
+    memcpy((void *)0xBF00, script, strlen(script) + 1);
+    *(unsigned char *)0 = save;
+    __asm__("cli");
+    strcpy(ex1, "EXEC$BF00,");
+    utoa(rb, ex1 + 10, 10);
+    strcpy(ex2, "EXEC");
+    utoa((unsigned int)ex1, ex2 + 4, 10);
+#ifdef DEV_TEST
+    LogText("VDEV RUN");
+    LogText(script);
+#endif
+    r1 = TOBASIC_KEEP;
+    ToBASIC(ex2);
+}
+
+/*---------------------------------------------------------------- menus, keys */
+static void m_about(void), m_quit(void), m_laptop(void), m_token(void), m_poll(void);
+struct item  { const char *text; unsigned char kind; void *p; };
+struct menu2 { unsigned char top, bottom; unsigned int left, right; unsigned char flags; struct item i[2]; };
+struct menu3 { unsigned char top, bottom; unsigned int left, right; unsigned char flags; struct item i[3]; };
+static struct menu2 app_menu = { 14, 14 + 2 * 14, 0, 170, VERTICAL | 2, {
+    { "About " APP_NAME "...", MENU_ACTION, m_about },
+    { "\x1f" "Quit\tCtrl Q", MENU_ACTION, m_quit } } };
+static struct menu3 set_menu = { 14, 14 + 3 * 14, 0, 190, VERTICAL | 3, {
+    { "Laptop's address...\tL", MENU_ACTION, m_laptop },
+    { "New token\tT", MENU_ACTION, m_token },
+    { "Polling (off by default)\tP", MENU_ACTION, m_poll } } };
+static const char *const bar_names[2] = { APP_NAME, "Settings" };
+static struct menu2 bar = { 0, 14, 0, 0, HORIZONTAL | UN_CONSTRAINED | 2, {
+    { APP_NAME, SUB_MENU, &app_menu },
+    { "Settings", SUB_MENU, &set_menu } } };
+
+static void m_about(void)
+{
+    GotoFirstMenu();
+    vr_alert(VA_OK, APP_NAME " 1.0", "Builds pushed from the laptop, run here. Robert Coppedge, with the Veranda SDK.");
+}
+static void m_quit(void)
+{
+    GotoFirstMenu();
+    modem_stop(1);
+    EnterDeskTop();
+}
+static void m_laptop(void)
+{
+    GotoFirstMenu();
+    entry = E_LAPTOP;
+    strcpy(ebuf, laptop);
+    elen = strlen(ebuf);
+    draw_msg();
+}
+static void m_token(void)
+{
+    GotoFirstMenu();
+    new_token();
+    cfg_save();
+    draw_head();
+    say("A new token: give it to x16push (--token).");
+}
+static void m_poll(void)
+{
+    GotoFirstMenu();
+    poll ^= 1;
+    cfg_save();
+    draw_head();
+    say(poll ? "Polling is kept on, but not built yet: the X16 still only listens." : "Polling off: push only.");
+}
+
+static void press(void)
+{
+    if (mouseData & 0x80)
+        return;
+    if (vr_win_hit(&win, mouseXPos, mouseYPosW) == VW_XCLOSE)
+        m_quit();
+}
+
+static void key(void)
+{
+    unsigned int k = keyData;
+    if (entry) {
+        if (k == KEY_ESC)
+            entry = E_NONE;
+        else if (k == 13) {
+            entry = E_NONE;
+            strcpy(laptop, ebuf);
+            cfg_save();
+            draw_head();
+        } else if (k == KEY_LEFT) {
+            if (elen)
+                ebuf[--elen] = 0;
+        } else if (((k >= '0' && k <= '9') || k == '.') && elen < 15) {
+            ebuf[elen++] = (char)k;
+            ebuf[elen] = 0;
+        }
+        draw_msg();
+        return;
+    }
+    if ((keyDataMods & (2 | KEYM_ARROW)) == 2) {
+        if ((k & 0x1F) == ('Q' & 0x1F))
+            m_quit();
+        return;
+    }
+    switch (k) {
+    case 'l': case 'L': m_laptop(); break;
+    case 't': case 'T': m_token(); break;
+    case 'p': case 'P': m_poll(); break;
+    case 'q': case 'Q': m_quit(); break;
+    }
+}
+
+int main(void)
+{
+    vr_alert_icon = vr_icon;
+    theme_load();
+    theme_palette();
+    SetPattern(0);
+    WRectangle(0, 0, 639, 479);
+    theme_rect(0, 80, 2, 58, theme.desk);
+    vr_win(&win, APP_NAME);
+    left = win.x * 8 + 1;
+    right = (win.x + win.w) * 8 - 2;
+    top = vr_win_top(&win);
+    bottom = vr_win_bottom(&win);
+    crc_init();
+    cfg_load();
+    strcpy(msg, "Looking for the Wi-Fi card...");
+    modem_start();
+    if (!uart)
+        strcpy(msg, "There is no serial card (or the modem's UART does not answer).");
+    SetPattern(0);
+    WRectangle(left, top, right, bottom);
+    draw_head();
+    draw_log();
+    draw_msg();
+    vr_win_status(&win, "Push only: the X16 never asks the laptop", "port 6464");
+    theme_menus();
+    bar.right = vr_bar_end(bar_names, 2);
+    DoMenu((void *)&bar, 0);
+    otherPressVec = VR_FN(press);
+    keyVector = VR_FN(key);
+    appMain = VR_FN(tick);
+    LogText("VERANDA DEV RUNNING");
+    return 0;
+}

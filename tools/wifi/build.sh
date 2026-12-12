@@ -59,6 +59,13 @@ if [ -d apps/wifi ]; then        # (not in a build of an upstream tag)
 	mkdir -p "$W"
 	make -s -C apps/wifi all SDK="$SCRATCH/work/sdk" OUT="$W" > "$W/build.log" 2>&1 || { tail -30 "$W/build.log"; exit 1; }
 	cp "$W/Veranda Wi-Fi.cvt" "$SCRATCH/pkg/VERANDA/APPS/Internet/Veranda Wi-Fi.cvt"
+	if [ -d apps/dev ]; then     # Veranda Dev (phase 3: the laptop pushes builds to the X16)
+		W2="$SCRATCH/work/b/dev"
+		mkdir -p "$W2"
+		make -s -C apps/dev all SDK="$SCRATCH/work/sdk" OUT="$W2" > "$W2/build.log" 2>&1 || { tail -30 "$W2/build.log"; exit 1; }
+		cp "$W2/Veranda Dev.cvt" "$SCRATCH/pkg/VERANDA/APPS/Internet/Veranda Dev.cvt"
+		echo "  build: Veranda Dev.cvt ($(stat -c %s "$W2/Veranda Dev.cvt") bytes) in VERANDA/APPS/Internet"
+	fi
 	python3 -I -B tools/mkmanifest.py "$SCRATCH/pkg" --build "$VERANDA_BUILD" --date "$VERANDA_DATE" 	--version "${VERANDA_VERSION:-$(cat VERSION)}" --note "$(git log -1 --format=%s | cut -c1-300)" > /dev/null
 	echo "  build: Veranda Wi-Fi.cvt ($(stat -c %s "$W/Veranda Wi-Fi.cvt") bytes) in VERANDA/APPS/Internet; UPDATE.LST: $(grep -c '^file ' "$SCRATCH/pkg/VERANDA/UPDATE.LST") files"
 fi

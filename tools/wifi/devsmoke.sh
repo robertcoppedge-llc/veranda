@@ -1,0 +1,89 @@
+#!/bin/bash
+# Veranda Dev's smoke test (phase 3): the laptop pushes a small PRG to Veranda Dev in the modem-capable
+# x16emu (the fake Zimodem's server side: tools/wifi/fakezim.py), BASIC runs it, Veranda and Veranda Dev
+# come back (START.REQ), and the PRG's RESULT.TXT comes back to the laptop (tools/wifi/x16push.py).
+#
+#   tools/wifi/devsmoke.sh           two runs: "listening" (a screenshot of the window) and "push"
+#
+# The push run also checks that a wrong token and an oversized PRG are refused. Screenshots (the
+# emulator's VRAM dump at the end of each run) go to D:\Vintage\tools\veranda\smoke\shots\.
+# Only the PIDs this script starts are stopped. Needs tools/wifi/build.sh first (build/wsl-dist).
+set -u
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
+EMU=$HOME/ci-tools/x16modem/x16emu
+ROM=/mnt/d/Vintage/tools/x16emu/linux-x86_64-r49/rom.bin
+SDK=$HOME/veranda-build/work/sdk
+PKG=$REPO/build/wsl-dist
+SHOTS=/mnt/d/Vintage/tools/veranda/smoke/shots
+export PATH="$HOME/venv-veranda/bin:$HOME/ci-tools/cc65/bin:/usr/local/bin:/usr/bin:/bin"
+export CC65_HOME=$HOME/ci-tools/cc65 LD_LIBRARY_PATH=$HOME/sdl2/lib SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+[ -f "$PKG/VERANDA/SHELL.cvt" ] || { echo "devsmoke: run tools/wifi/build.sh first" >&2; exit 1; }
+mkdir -p "$SHOTS"
+fail=0
+TOKEN=SMOKE7
+for run in listening:1 push:99; do
+	name=$(echo $run | cut -d: -f1); stop=$(echo $run | cut -d: -f2)
+	D=$REPO/build/dev-smoke/$name
+	rm -rf "$D"; mkdir -p "$D/b" "$D/fs"
+	make -s -C "$REPO/apps/dev" all SDK="$SDK" OUT="$D/b" CFLAGS="-DDEV_TEST -DDEV_STOP=$stop" > "$D/build.log" 2>&1 || { tail "$D/build.log"; exit 1; }
+	cl65 -t cx16 -O -o "$D/VDTEST.PRG" "$REPO/tools/wifi/testprg/vdtest.c" || exit 1
+	python3 -c "import sys; open(sys.argv[1], 'wb').write(b'\x01\x08' + bytes(40000))" "$D/BIG.PRG"
+	cp -r "$PKG/VERANDA" "$D/fs/"
+	cp "$PKG/VERANDA/VERANDA.PRG" "$PKG/VERANDA/VERANDA.SYS" "$D/fs/"
+	cp "$D/b/Veranda Dev.cvt" "$D/fs/VERANDA/APPS/Internet/Veranda Dev.cvt"
+	cp "$D/b/Veranda Dev.cvt" "$D/fs/AUTOSTART.cvt"
+	mkdir -p "$D/fs/VERANDA/.SYSTEM"
+	printf 'laptop=127.0.0.1\ntoken=%s\nport=6464\npoll=0\nlast=\n' $TOKEN > "$D/fs/VERANDA/.SYSTEM/DEV.CFG"
+	port=$((20000 + RANDOM % 10000)); lport=$((30000 + RANDOM % 10000))
+	python3 -u "$REPO/tools/wifi/fakezim.py" --port $port --listen-port $lport --joined --log "$D/fakezim.log" > "$D/fakezim.out" 2>&1 &
+	fpid=$!
+	sleep 0.5
+	(cd "$D/fs" && exec "$EMU" -rom "$ROM" -prg VERANDA.PRG -run -echo -sound none -dump V \
+		-uartclock 14.7456 -uart 9FE0 tcp:127.0.0.1:$port > "$D/console.txt" 2>&1) &
+	epid=$!
+	for i in $(seq 1 120); do
+		sleep 0.5
+		grep -qa "VDEV LISTENING" "$D/console.txt" && break
+		kill -0 $epid 2>/dev/null || break
+	done
+	if [ "$name" = push ]; then
+		sleep 2
+		P="python3 -u $REPO/tools/wifi/x16push.py 127.0.0.1 --port $lport --out $D/results"
+		HOME=$D $P "$D/VDTEST.PRG" --token WRONG1 > "$D/push-wrongtoken.txt" 2>&1; rc1=$?
+		sleep 1
+		HOME=$D $P "$D/BIG.PRG" --token $TOKEN --no-size-check > "$D/push-big.txt" 2>&1; rc2=$?
+		sleep 1
+		HOME=$D $P "$D/BIG.PRG" --token $TOKEN > "$D/push-big-local.txt" 2>&1; rc3=$?
+		HOME=$D $P "$D/VDTEST.PRG" --token $TOKEN --run --fetch-result --timeout 150 > "$D/push.txt" 2>&1; rc4=$?
+		for f in push-wrongtoken push-big push-big-local push; do sed "s/^/    $f: /" "$D/$f.txt"; done
+		[ $rc1 = 2 ] || { echo "devsmoke: FAIL wrong token not refused ($rc1)"; fail=1; }
+		[ $rc2 = 2 ] && grep -q "too big" "$D/push-big.txt" || { echo "devsmoke: FAIL the X16 took a 40002-byte PRG ($rc2)"; fail=1; }
+		[ $rc3 = 2 ] || { echo "devsmoke: FAIL x16push sent a 40002-byte PRG ($rc3)"; fail=1; }
+		[ $rc4 = 0 ] && grep -q "VDEV TEST PRG RAN OK" "$D/results/VDTEST/RESULT.TXT" 2>/dev/null || { echo "devsmoke: FAIL no RESULT.TXT back ($rc4)"; fail=1; }
+	fi
+	for i in $(seq 1 60); do
+		grep -qa "VDEV TEST DONE\|VDEV TEST STOPPED" "$D/console.txt" && break
+		kill -0 $epid 2>/dev/null || break
+		sleep 0.5
+	done
+	sleep 1
+	kill -TERM $epid 2>/dev/null || true
+	for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 $epid 2>/dev/null || break; sleep 0.3; done
+	kill -KILL $epid 2>/dev/null || true
+	kill $fpid 2>/dev/null || true
+	wait $epid 2>/dev/null; wait $fpid 2>/dev/null
+	dump=$(ls -t "$D/fs"/dump*.bin 2>/dev/null | head -1)
+	if [ -n "$dump" ]; then
+		python3 -I -B "$SDK/tools/vram2png.py" --color "$dump" "$SHOTS/dev-$name.png" >/dev/null && echo "devsmoke: $name: screenshot $SHOTS/dev-$name.png"
+	else
+		echo "devsmoke: $name: no dump"
+	fi
+	grep -a "VDEV\|VERANDA DEV\|SHELL START.REQ" "$D/console.txt" | sed 's/^/    console: /' | head -40
+	grep -a "ACCEPT\|LISTEN\|HANGUP\|PEER" "$D/fakezim.log" | sed 's/^[0-9.]* /    fake: /' | head -20
+	if [ "$stop" = 1 ]; then grep -qa "VDEV TEST STOPPED" "$D/console.txt" || { echo "devsmoke: FAIL $name: not listening"; fail=1; }; fi
+	if [ "$stop" = 99 ]; then
+		[ "$(grep -ac 'VERANDA DEV RUNNING' "$D/console.txt")" -ge 2 ] || { echo "devsmoke: FAIL Veranda Dev did not come back after the program"; fail=1; }
+		grep -qa "VDEV TEST DONE" "$D/console.txt" || { echo "devsmoke: FAIL no VDEV TEST DONE"; fail=1; }
+	fi
+done
+[ $fail = 0 ] && echo "devsmoke: PASS" || { echo "devsmoke: FAIL"; exit 1; }

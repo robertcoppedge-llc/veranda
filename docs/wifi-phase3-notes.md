@@ -89,3 +89,46 @@ What the app needs that is risky: a pulled program runs with the card's full rig
 - How often may the app poll over Wi-Fi without the modem's keep-alive issues (the card's rate is 57600 in the app, 115200 for saves).
 - Does the machine come back to Veranda after every kind of PRG exit (a game that resets, one that leaves BASIC at a different address)? The manual says only programs that return to BASIC come back.
 - Credits: any code copied from Veranda (vrhttp, update_server.py, the template) keeps its MIT notice and goes in the credits list (D:\Vintage\docs\gui\CREDITS.md).
+
+## 4. Phase 3, built (2026-12-12): Veranda Dev and x16push
+
+Push only. The X16 never polls or pulls by default (Robert, 2026-12-12). The laptop connects to the X16; the X16 does not reach the laptop.
+
+### Veranda Dev (apps/dev, Internet folder)
+- While it is open it listens through Zimodem's server mode (ATA<port>, S0=1, ATF3 packets; the same command-mode packet path as Veranda Term's apps/term/tcp.c, MIT, Marcin Spoczynski). Port 6464 by default.
+- The head of its window shows the X16's address and port, the paired laptop's address, the token and "Push only. Polling the laptop: off".
+- Accepts a connection only from the laptop's address (Settings > Laptop's address, or L; empty means the first connection with the right token pairs and is saved), and only after AUTH <token>. The token is 6 random characters made on first start (T makes a new one). Settings live in /VERANDA/.SYSTEM/DEV.CFG.
+- Protocol (lines end in LF): X16 says "VDEV1 last=<project> result=<0|1>". Laptop: AUTH <token>; PUT <project> <file> <size> <crc32> then the bytes (ACK every 1024 bytes); the X16 reads the file back from the card and checks the CRC-32; RUN <file>; GET (RESULT.TXT of the last project); STAT; BYE.
+- Files go to /DEV/<project>/. RUN refuses a file that does not start 01 08 ($0801) or is over 38,657 bytes, with a clear message. The program runs with ToBASIC(cmd, TOBASIC_KEEP) the way the shell's prg.c does (an EXEC script in the RAM bank just below Veranda's, at $BF00), so Veranda stays resident and RBOOT brings it back; START.REQ makes the desktop open Veranda Dev again, and the laptop can then fetch RESULT.TXT.
+- Programs pushed must follow the quit standard: quit back to BASIC (READY.), never reset, and stay out of Veranda's RAM banks (236-255 on 2 MB, 44-63 on 512 KB). A program that resets the machine loses the return trip.
+- Quit: Q, Ctrl+Q or Veranda Dev > Quit; it hangs up and closes the listener (ATZ) before going back to the desktop.
+- Polling (P, Settings > Polling): an opt-in setting, off by default. In this version it is only a stored switch: the X16 polls nothing even when it is on.
+
+### x16push (laptop)
+    tools\wifi\x16push.cmd <X16 address> <project folder or PRG files> [--run [FILE]] [--fetch-result] [--token T] [--project NAME]
+- Checks a PRG locally first (01 08, at most 38,657 bytes) and refuses with a clear message; the X16 checks again.
+- The token is kept in %USERPROFILE%\.x16push.json after the first --token (or X16PUSH_TOKEN).
+- --fetch-result waits (up to 150 s) for the program to end and Veranda Dev to come back, then saves RESULT.TXT to results\<project>\RESULT.TXT and prints it.
+- Exit codes: 0 ok, 1 error, 2 refused, 3 timeout.
+- VS Code tasks: "X16: push a build to Veranda Dev and run it" and "Veranda Dev: smoke test".
+- Windows Firewall: nothing needed for x16push (outgoing connections). Serving the Update package (port 8644) still needs the inbound rule described in section 2.
+
+### Smoke test (tools/wifi/devsmoke.sh): PASS on 2026-12-12
+Modem fork x16emu plus tools/wifi/fakezim.py (now with Zimodem server mode: ATA, ATC0, ATC<n>, ATT, ATH<n>, ATZ). Wrong token refused; a 40,002-byte PRG refused by the X16 ("too big") and by x16push; tools/wifi/testprg/vdtest.c (1,096 bytes) pushed with its CRC-32 checked on the card, run, back to BASIC, back into Veranda and Veranda Dev, RESULT.TXT fetched ("VDEV TEST PRG RAN OK / SUM 1+2+3=6"). Screenshots: D:\Vintage\tools\veranda\smoke\shots\dev-listening.png, dev-push.png.
+
+### Installing Veranda Dev on the X16 (Robert)
+1. On the laptop: VS Code task "Veranda Wi-Fi: build package and serve it to the X16 (port 8644)" (Windows Python, serves build\wifi-serve: 1.0.8 plus Veranda Wi-Fi and Veranda Dev). Leave its terminal open; note the address it prints (192.168.4.46:8644 at the time of writing). The inbound firewall note in section 2 applies.
+2. On the X16: open Veranda Update (Apps). Settings > Source..., "a PC on my network", type 192.168.4.46:8644, OK (skip if it is still set from the Wi-Fi update).
+3. Update > Check (C). Expect 1 or 2 changed files: VERANDA/APPS/Internet/Veranda Dev.cvt (new), and Veranda Wi-Fi.cvt if the build differs from the one on the card. Anything else, stop and say so.
+4. Update > Update (U), confirm. Nothing is deleted. Undo last update reverses it.
+5. Laptop: Ctrl+C in the server's terminal.
+6. X16: open Internet > Veranda Dev. Write down the address, port (6464) and token from the top of its window.
+7. Laptop: tools\wifi\x16push.cmd <address> tools\wifi\testprg build (or any small PRG) --run --fetch-result --token <token>, or the VS Code task "X16: push a build to Veranda Dev and run it". The first good push pairs this laptop; the token is remembered in %USERPROFILE%\.x16push.json.
+Manual alternative: the staging folder D:\Vintage\tools\veranda\wifi-staging has both .cvt files for an SD copy.
+
+### Still to test on the board
+Zimodem's listener with ATF3 (does the unsolicited CONNECT come through, or wait for an XON), the ATC0 peer format, the real Wi-Fi address in the head, START.REQ and the EXEC script (DOS"CD:") from the SD card, RESULT.TXT writes on the card, transfer speed over Wi-Fi, token pairing, quitting cleanly (ATZ closes the listener), and a real project PRG that follows the quit standard.
+
+### Follow-ups
+- Add a "push to X16" task to the other X16 project repos (not done yet, by design).
+- Polling: only if Robert asks for it.

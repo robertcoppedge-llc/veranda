@@ -118,6 +118,55 @@
         "reveal": "always",
         "panel": "shared"
       }
+    },
+    {
+      "label": "Veranda Dev: smoke test (push a PRG, run it, RESULT.TXT back; WSL)",
+      "type": "shell",
+      "command": "wsl",
+      "args": [
+        "-d",
+        "Ubuntu",
+        "--cd",
+        "${workspaceFolder}",
+        "bash",
+        "tools/wifi/devsmoke.sh"
+      ],
+      "group": "test",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      }
+    },
+    {
+      "label": "X16: push a build to Veranda Dev and run it",
+      "type": "shell",
+      "command": "${workspaceFolder}\\tools\\wifi\\x16push.cmd",
+      "args": [
+        "${input:x16host}",
+        "${input:x16files}",
+        "--run",
+        "--fetch-result"
+      ],
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    }
+  ],
+  "inputs": [
+    {
+      "id": "x16host",
+      "type": "promptString",
+      "description": "The X16's address (Veranda Dev shows it)",
+      "default": ""
+    },
+    {
+      "id": "x16files",
+      "type": "promptString",
+      "description": "A project folder or a PRG to push",
+      "default": "build\\GAME.PRG"
     }
   ]
 }

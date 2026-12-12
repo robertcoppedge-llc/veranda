@@ -1,0 +1,21 @@
+# Veranda Wi-Fi's small icon (16 x 16: the desktop's list and small icons'
+# view), packed into the .cvt by vpack.py ("icon16 = small.txt" in
+# app.hdr). The same letters as icon.txt, 16 rows of 16. Without this
+# file (and its line in app.hdr) vpack makes one by shrinking icon.txt.
+icon Veranda Wi-Fi
+................
+.KKKKKKKKKKKKKK.
+.KeeeeeeeeeeeeK.
+.KeeeeeeeeeeeeKc
+.KeeeeeeeeeeeeKc
+.KKKKKKKKKKKKKKc
+.KhhhhhhhhhhhhKc
+.KhhhhhhhhhhhhKc
+.KaaaaaaaaKKKaKc
+.KaaKKKaaaKfKaKc
+.KaaKkKaaaKKKaKc
+.KaaKKKaKKKaaaKc
+.KaaaaaaKmKaaaKc
+.KaaaaaaKKKaaaKc
+.KKKKKKKKKKKKKKc
+...ccccccccccccc

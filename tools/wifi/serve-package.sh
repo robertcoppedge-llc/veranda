@@ -1,6 +1,6 @@
 #!/bin/bash
 # The package Veranda Update pulls from the laptop (branch wifi): the 1.0.8 release the card has, byte for
-# byte, plus the Veranda Wi-Fi program built from this branch, in build/wifi-serve (tools/wifi/mkserve.py
+# byte, plus the Veranda Wi-Fi and Veranda Dev programs built from this branch, in build/wifi-serve (tools/wifi/mkserve.py
 # says why it is not simply the package build.sh makes, and checks that nothing is dropped).
 #
 #   tools/wifi/serve-package.sh [--no-build] [--selftest] [--zip FILE]
@@ -27,10 +27,12 @@ done
 cd "$REPO"
 [ $BUILD = 0 ] || bash tools/wifi/build.sh
 CVT="$REPO/build/wsl-dist/VERANDA/APPS/Internet/Veranda Wi-Fi.cvt"
+CVT2="$REPO/build/wsl-dist/VERANDA/APPS/Internet/Veranda Dev.cvt"
 [ -f "$CVT" ] || { echo "serve-package: no $CVT (build first)" >&2; exit 1; }
+[ -f "$CVT2" ] || { echo "serve-package: no $CVT2 (build first)" >&2; exit 1; }
 ID=wifi-$(git rev-parse --short=7 HEAD)
-[ -z "$(git status --porcelain -- apps/wifi)" ] || ID=$ID'x'      # (the program has changes not committed)
-python3 -I -B tools/wifi/mkserve.py --zip "$ZIP" --cvt "$CVT" --out "$REPO/build/wifi-serve" --build "$ID"
+[ -z "$(git status --porcelain -- apps/wifi apps/dev)" ] || ID=$ID'x'      # (the program has changes not committed)
+python3 -I -B tools/wifi/mkserve.py --zip "$ZIP" --cvt "$CVT" --cvt "$CVT2" --out "$REPO/build/wifi-serve" --build "$ID"
 if [ $SELF = 1 ]; then
 	python3 -I -B - "$REPO/build/wifi-serve" <<'PY'
 import subprocess, sys, time, urllib.request, zlib, re, os

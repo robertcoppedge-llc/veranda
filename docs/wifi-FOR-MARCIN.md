@@ -20,3 +20,7 @@ This branch is Robert Coppedge's addition to Veranda 1.0.8. It was written with 
 4. **Veranda Web's no-modem message** (`apps/web/ptext.c`) tells the user "Check its Wi-Fi (Term: AT+CONFIG)". If a Wi-Fi program were part of Veranda, that text could point to it instead. Zimodem's `AT+CONFIG` menu also lists at most 20 networks and cannot join a hidden one, which is why the program uses `ATW` directly.
 
 Thank you for Veranda.
+
+## Phase 3: Veranda Dev (apps/dev) and x16push (AI-assisted, offered for review only)
+A small Internet app that listens through Zimodem's server mode while it is open, takes files from one laptop (address plus token), checks their CRC-32 on the card and can run a PRG beside Veranda and come back. Its modem driver follows the approach of apps/term/tcp.c, and the run follows shell/prg.c (ToBASIC with TOBASIC_KEEP, the EXEC script below MEMTOP, RBOOT), both your MIT code, credited in its source. It patches no upstream file; tools/wifi/build.sh adds it to the package. Emulator-tested (tools/wifi/devsmoke.sh, fake modem); the listener is not board-tested yet. Nothing here is a request to merge.
+

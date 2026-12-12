@@ -34,3 +34,8 @@ In WSL Ubuntu (no sudo needed):
 - VS Code task "Veranda Wi-Fi: build package and serve it to the X16 (port 8644)", or `tools\wifi\serve-wifi.cmd [--no-build]`. It builds in WSL, runs `tools/wifi/serve-package.sh` (the 1.0.8 release the card has, byte for byte, plus Veranda Wi-Fi; `mkserve.py` checks that nothing of the release is dropped), and serves `build/wifi-serve` with Windows Python (C:\Python314, which Windows Firewall already allows) until Ctrl+C.
 - "Veranda Wi-Fi: make the package only and self-test it (WSL)": the same without the server staying up; it serves a spare local port for a moment, fetches every file, checks the CRC-32 and stops.
 - The X16's steps, the address, the firewall and what Update does with extra apps: docs/wifi-phase3-notes.md.
+
+## Veranda Dev and x16push (phase 3)
+- x16push.py / x16push.cmd: push a build to Veranda Dev and run it (see docs/wifi-x16push-howto.md and docs/wifi-phase3-notes.md section 4).
+- devsmoke.sh: the emulator smoke test (fake modem in server mode, testprg/vdtest.c); screenshots in D:\Vintage\tools\veranda\smoke\shots.
+

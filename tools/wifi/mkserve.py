@@ -2,7 +2,7 @@
 """The package Veranda Update pulls from the laptop (branch wifi): the 1.0.8 release, byte for byte,
 plus Veranda Wi-Fi.
 
-    tools/wifi/mkserve.py --zip veranda-1.0.8-sdcard.zip --cvt "Veranda Wi-Fi.cvt" --out build/wifi-serve
+    tools/wifi/mkserve.py --zip veranda-1.0.8-sdcard.zip --cvt "Veranda Wi-Fi.cvt" --cvt "Veranda Dev.cvt" --out build/wifi-serve
                           [--build wifi-d5fcfdd] [--date YYYY-MM-DD]
 
 Why not the package tools/wifi/build.sh makes: it lacks the programs from Veranda's sibling
@@ -29,7 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
 import mkmanifest  # noqa: E402
 
-APP_PATH = 'VERANDA/APPS/Internet/Veranda Wi-Fi.cvt'
+APP_DIR = 'VERANDA/APPS/Internet/'      # each --cvt goes here under its own file name
 
 
 def crc_of(data):
@@ -39,11 +39,11 @@ def crc_of(data):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--zip', required=True)
-    ap.add_argument('--cvt', required=True)
+    ap.add_argument('--cvt', required=True, action='append', help='a program to add (repeat for more)')
     ap.add_argument('--out', required=True)
     ap.add_argument('--build', default='wifi')
     ap.add_argument('--date', default=datetime.date.today().isoformat())
-    ap.add_argument('--note', default='Veranda 1.0.8 plus Veranda Wi-Fi (Internet).')
+    ap.add_argument('--note', default='Veranda 1.0.8 plus Veranda Wi-Fi and Veranda Dev (Internet).')
     a = ap.parse_args()
     if os.path.isdir(a.out):
         shutil.rmtree(a.out)
@@ -54,18 +54,24 @@ def main():
     with open(mpath, 'rb') as f:
         old_raw = f.read()
     head, ents = mkmanifest.parse(old_raw.decode('latin-1'))
-    if any(e['path'] == APP_PATH for e in ents):
-        sys.exit('mkserve: the release already lists ' + APP_PATH)
-    with open(a.cvt, 'rb') as f:
-        data = f.read()
-    dest = os.path.join(a.out, *APP_PATH.split('/'))
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
-    with open(dest, 'wb') as f:
-        f.write(data)
-    new = {'size': len(data), 'crc': crc_of(data), 'kind': 'app', 'min': '-',
-           'asset': '%08x.bin' % crc_of(data), 'path': APP_PATH}
+    news = []
+    total = 0
+    for cvt in a.cvt:
+        app_path = APP_DIR + os.path.basename(cvt)
+        if any(e['path'] == app_path for e in ents):
+            sys.exit('mkserve: the release already lists ' + app_path)
+        with open(cvt, 'rb') as f:
+            data = f.read()
+        total += len(data)
+        dest = os.path.join(a.out, *app_path.split('/'))
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, 'wb') as f:
+            f.write(data)
+        news.append({'size': len(data), 'crc': crc_of(data), 'kind': 'app', 'min': '-',
+                     'asset': '%08x.bin' % crc_of(data), 'path': app_path})
+    app_paths = [n['path'] for n in news]
     last = max(i for i, e in enumerate(ents) if not e.get('opt'))
-    ents2 = ents[:last + 1] + [new] + ents[last + 1:]
+    ents2 = ents[:last + 1] + news + ents[last + 1:]
     text = mkmanifest.render(a.build, a.date, ents2, [a.note], None, head.get('version'))
     with open(mpath, 'w', newline='\n') as f:
         f.write(text)
@@ -77,7 +83,7 @@ def main():
     added = [k for k in k_new if k not in k_old]
     if dropped:
         sys.exit('mkserve: the new manifest drops: %s' % dropped[:5])
-    if [k[0] for k in added] != [APP_PATH]:
+    if sorted(k[0] for k in added) != sorted(app_paths):
         sys.exit('mkserve: unexpected new lines: %s' % added[:5])
     bad = 0
     nopt = 0
@@ -96,9 +102,9 @@ def main():
             bad += 1
     if bad:
         sys.exit(1)
-    print('mkserve: %s: build %s %s, %d files (%d of the release + Veranda Wi-Fi.cvt, %d bytes), %d optional lines kept'
-          % (a.out, a.build, a.date, len(e2) - nopt, len(ents) - nopt, len(data), nopt))
-    print('mkserve: checked: nothing of the release dropped or changed; one new line: ' + APP_PATH)
+    print('mkserve: %s: build %s %s, %d files (%d of the release + %d programs, %d bytes), %d optional lines kept'
+          % (a.out, a.build, a.date, len(e2) - nopt, len(ents) - nopt, len(news), total, nopt))
+    print('mkserve: checked: nothing of the release dropped or changed; new lines: ' + ', '.join(app_paths))
     return 0
 
 

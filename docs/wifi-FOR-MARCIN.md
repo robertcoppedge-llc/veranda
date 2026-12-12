@@ -1,4 +1,4 @@
-# The robert/wifi branch: a note for Marcin
+# The wifi branch: a note for Marcin
 
 This branch is Robert Coppedge's addition to Veranda 1.0.8. It was written with AI assistance: Robert directs the work and an AI agent writes the code and the documents. It is offered **for review only**. You are free to take any part of it, rewrite it by hand, or ignore all of it. Nothing here is a pull request, and nothing will be opened against veranda-x16/veranda.
 
@@ -7,6 +7,8 @@ This branch is Robert Coppedge's addition to Veranda 1.0.8. It was written with 
 - `apps/wifi/`: "Veranda Wi-Fi", a separate program in its own folder (scan with `ATW`, join with `ATW"SSID,PASSWORD"`, a typed name for hidden networks, known networks in `/VERANDA/.SYSTEM/WIFI.LST`, status from `ATI`/`ATI2`, save with `AT&W`). Made from the SDK's `template/c` with `tools/newapp.py`; files derived from your code keep your MIT notice.
 - `tools/wifi/`: our build wrapper (runs your `tools/mkdist.sh` unchanged in WSL, then adds the program and runs `tools/mkmanifest.py` again), a 1.0.8 reproduction check, and a Python fake of Zimodem's Wi-Fi commands for testing in your emulator fork's `-uart ... tcp:` back-end.
 - `docs/wifi-phase2-plan.md`, this note, `.gitattributes` (LF; CRLF only for .cmd/.bat/.sln; it changes no existing file) and `.vscode/tasks.json`.
+- Tested so far only against the fake modem in the emulator (`tools/wifi/smoke.sh`: scan, a wrong password refused, a hidden network typed and joined, `AT&W` at 115200, status, the known list); not yet on a real card. The scan listing needed `ser_fast = 1` (as vrnet sets) to keep every byte of a scan's burst.
+- `WIFI.LST` keeps each known network's password in plain text on the SD card (Zimodem keeps the saved one in its flash the same way).
 - **No upstream file is changed.** If you wanted the program in the package, the change on your side would be one `app apps/wifi "$V/APPS/Internet" "Veranda Wi-Fi.cvt=Veranda Wi-Fi.cvt"` line in `tools/mkdist.sh`.
 
 ## Notes on things found upstream (separate, each optional)

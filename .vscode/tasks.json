@@ -20,6 +20,59 @@
       "type": "shell",
       "command": "${workspaceFolder}\\tools\\wifi\\repro-check.cmd",
       "problemMatcher": []
+    },
+    {
+      "label": "Veranda Wi-Fi: parser unit test (WSL)",
+      "type": "shell",
+      "command": "wsl",
+      "args": [
+        "-d",
+        "Ubuntu",
+        "--cd",
+        "${workspaceFolder}",
+        "bash",
+        "-c",
+        "make -s -C apps/wifi hosttest OUT=/tmp"
+      ],
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Veranda Wi-Fi: smoke test against the fake modem (WSL)",
+      "type": "shell",
+      "command": "wsl",
+      "args": [
+        "-d",
+        "Ubuntu",
+        "--cd",
+        "${workspaceFolder}",
+        "bash",
+        "tools/wifi/smoke.sh"
+      ],
+      "group": "test",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      }
+    },
+    {
+      "label": "Veranda Wi-Fi: run the fake modem (port 6400)",
+      "type": "shell",
+      "command": "wsl",
+      "args": [
+        "-d",
+        "Ubuntu",
+        "--cd",
+        "${workspaceFolder}",
+        "python3",
+        "-u",
+        "tools/wifi/fakezim.py",
+        "--port",
+        "6400"
+      ],
+      "isBackground": true,
+      "problemMatcher": []
     }
   ]
 }

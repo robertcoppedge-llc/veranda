@@ -1,315 +1,792 @@
-/* Veranda Wi-Fi (branch robert/wifi). Scaffold made with the Veranda SDK's
-   tools/newapp.py from its template/c, which is MIT licensed:
-   Copyright (c) 2026 Marcin Spoczynski (see LICENSE at the top of the tree).
-   Our changes: MIT, Copyright (c) 2026 Robert Coppedge. */
-/* Veranda Wi-Fi: a Veranda program in C, from the SDK's template.
+/* Veranda Wi-Fi (branch wifi): the Wi-Fi card's modem set up from
+   Veranda. Scan (ATW), join (ATW"SSID,PASSWORD"), a network typed by name
+   (hidden ones), known networks in /VERANDA/.SYSTEM/WIFI.LST, saved in the
+   modem (AT&W, at 115200: the rate the card starts at), status (ATI, ATI2).
 
-   It shows the parts most programs need:
-     - a window with a title band, a close box and a status bar (vrwin.h)
-     - a menu bar: "Veranda Wi-Fi" (About, Quit) and "File" (New, Open, Save)
-     - drawing: a coloured banner, and a dot wherever you click
-     - the standard Open and Save dialog (vrchoose.h), saving safely
-       (vrsave.h) and an alert with the program's icon (vralert.h)
-
-   How a Veranda program runs: main() sets things up and RETURNS. From then
-   on Veranda's main loop calls the functions the program gave it: a menu
-   item's function, otherPressVec (a click), keyVector (a key). The SDK's
-   docs/GUIDE.md explains more; docs/API.md lists every call. */
+   Made from the Veranda SDK's template/c with tools/newapp.py; the template
+   is MIT licensed, Copyright (c) 2026 Marcin Spoczynski (LICENSE at the top
+   of the tree). The serial set-up follows apps/about/about.c's modem
+   question and sdk/lib/vrser.h (same licence and author). Everything else:
+   MIT, Copyright (c) 2026 Robert Coppedge. Written with AI assistance. */
 #include <string.h>
 #include <stdlib.h>
-#include <veranda.h>            /* the system's calls and variables */
-#include <vr.h>                 /* VR_FN: a C function for a vector */
-#include <theme.h>              /* the colours of the Veranda look */
-#include <vrwin.h>              /* the window */
-#include <vrchoose.h>           /* the Open and Save dialog */
-#include <vrsave.h>             /* saving safely */
-#include <vralert.h>            /* alerts */
-#include <vrpath.h>             /* vr_home: start in the Documents folder */
+#include <veranda.h>
+#include <vr.h>
+#include <theme.h>
+#include <vrwin.h>
+#include <vralert.h>
+#include <vrpath.h>
+#include <vrser.h>
+#include "wparse.h"
 
 #define APP_NAME "Veranda Wi-Fi"
-
-/* the program's icon in black and white for its alerts: alerticon.c,
-   which the Makefile writes from icon.txt */
 extern const unsigned char vr_icon[128];
 
-/*---------------------------------------------------------------
-  The document: up to 200 dots. Its file: "DOT1", the count, then
-  each dot's x and y (2 bytes each, low byte first).
- ---------------------------------------------------------------*/
-#define MAXDOTS 200
-struct dot { unsigned int x, y; };
-static struct dot dots[MAXDOTS];
-unsigned char ndots;
-static char docname[VRF_NAME + 1];      /* its file's name; "" untitled */
-static const char magic[4] = { 'D', 'O', 'T', '1' };
+/*---------------------------------------------------------------- state */
+#define MAXNET 14
+struct net { char ssid[WP_SSID + 1]; int rssi; unsigned char lock; };
+static struct net nets[MAXNET];
+static unsigned char nnet, sel;
 
-/*---------------------------------------------------------------
-  The window: places and sizes in cards (8 x 8 pixels; the screen is
-  80 x 60). Left, top, width, height, toolbar rows, status bar rows,
-  flags.
- ---------------------------------------------------------------*/
+#define MAXKNOWN 8
+static char kssid[MAXKNOWN][WP_SSID + 1];
+static char kpw[MAXKNOWN][WP_PW + 1];
+static unsigned char nknown;
+
+static char fw[40];                     /* the firmware's line */
+static char cur_ssid[WP_SSID + 1], cur_ip[16];
+static unsigned char wstate;            /* WP_JOINED, WP_FAILED, WP_NONE, 0 unknown */
+static char msg[80];
+
+/* the modem */
+enum { M_OFF, M_SYNC, M_IDLE, M_WAIT, M_BAUD };
+static unsigned char mst, bank, uart;
+static char q[6][80];                   /* the commands to send */
+static unsigned char qn, qi;
+static unsigned int t0, tmax;
+static unsigned char rx[64];
+static char nl[100];
+static unsigned char nlen, sreply;
+static char join_ssid[WP_SSID + 1], join_pw[WP_PW + 1];
+static unsigned char job;               /* what the queue is for */
+enum { J_NONE, J_START, J_SCAN, J_JOIN, J_SAVE, J_STATUS };
+
+/* text entry in the window */
+enum { E_NONE, E_SSID, E_PW };
+static unsigned char entry, showpw;
+static char ebuf[WP_PW + 1];
+static unsigned char elen;
+
+/*---------------------------------------------------------------- window */
 static struct vrwin win = { 6, 4, 68, 52, 0, 2, VW_CLOSE | VW_FRAME | VW_SHADOW };
-static unsigned int left, right, top, bottom;   /* its body, in pixels */
-#define BANNER_ROWS 4                           /* card rows */
+static unsigned int left, right, top, bottom;
+#define ROWY(i) (top + 40 + (i) * 14)
 
-static void draw_dot(unsigned int x, unsigned int y)
+static void text(const char *s, unsigned int x, unsigned int y)
 {
-    SetPattern(1);                      /* pattern 1: the ink */
-    WRectangle(x - 3, y - 2, x + 3, y + 2);
-    WRectangle(x - 2, y - 3, x + 2, y + 3);
+    WPutString((void *)s, x, y);
 }
 
-static void show_status(void)
+static void clear(unsigned int y0, unsigned int y1)
 {
-    static char count[24];
-    utoa(ndots, count, 10);
-    strcat(count, ndots == 1 ? " dot" : " dots");
-    vr_win_status(&win, docname[0] ? docname : "Untitled", count);
+    SetPattern(0);
+    WRectangle(left + 1, y0, right - 1, y1);
 }
 
-/* the window's body: the banner, the dots */
+static void draw_status(void)
+{
+    static char l[80], r[40];
+    if (!uart)
+        strcpy(l, "No serial card found");
+    else if (mst == M_SYNC)
+        strcpy(l, "Looking for the modem...");
+    else if (wstate == WP_JOINED) {
+        strcpy(l, "Joined: ");
+        strcat(l, cur_ssid);
+        strcat(l, " (");
+        strcat(l, cur_ip);
+        strcat(l, ")");
+    } else if (wstate == WP_FAILED) {
+        strcpy(l, "Not joined: ");
+        strcat(l, cur_ssid);
+    } else if (wstate == WP_NONE)
+        strcpy(l, "No network set in the modem");
+    else
+        strcpy(l, "Wi-Fi state not known yet");
+    strcpy(r, fw[0] ? fw : "modem ?");
+    vr_win_status(&win, l, r);
+}
+
+static void draw_list(void)
+{
+    static char row[64];
+    unsigned char i, b, k;
+    UseFont(FONT_UI);
+    clear(ROWY(0) - 11, ROWY(MAXNET) - 8);
+    if (!nnet)
+        text("No networks listed yet. S scans (hidden networks are never listed: H types a name).", left + 12, ROWY(0));
+    for (i = 0; i < nnet; ++i) {
+        row[0] = i == sel ? '>' : ' ';
+        row[1] = ' ';
+        row[2] = 0;
+        strcat(row, nets[i].ssid);
+        text(row, left + 12, ROWY(i));
+        strcpy(row, "[");
+        b = wp_bars(nets[i].rssi);
+        for (k = 0; k < 4; ++k)
+            strcat(row, k < b ? "|" : ".");
+        strcat(row, "]  ");
+        itoa(nets[i].rssi, row + strlen(row), 10);
+        strcat(row, " dBm");
+        text(row, left + 300, ROWY(i));
+        text(nets[i].lock ? "locked" : "open", left + 420, ROWY(i));
+        for (k = 0; k < nknown; ++k)
+            if (!strcmp(kssid[k], nets[i].ssid))
+                text("known", left + 480, ROWY(i));
+    }
+    UseSystemFont();
+}
+
+static void draw_msg(void)
+{
+    static char l[90];
+    unsigned char i;
+    UseFont(FONT_UI);
+    clear(bottom - 44, bottom - 2);
+    if (entry) {
+        strcpy(l, entry == E_SSID ? "Network name: " : "Password: ");
+        i = (unsigned char)strlen(l);
+        if (entry == E_PW && !showpw) {
+            memset(l + i, '*', elen);
+            l[i + elen] = 0;
+        } else
+            strcat(l, ebuf);
+        strcat(l, "_");
+        currentMode = SET_BOLD;
+        text(l, left + 12, bottom - 30);
+        currentMode = 0;
+        text(entry == E_PW ? "Return joins, Esc cancels, F1 shows or hides the password" : "Return goes on, Esc cancels", left + 12, bottom - 16);
+    } else {
+        text(msg, left + 12, bottom - 30);
+        text("S scan   Return join   H hidden name   W save in modem   I status   Q quit", left + 12, bottom - 16);
+    }
+    UseSystemFont();
+}
+
 static void draw_body(void)
 {
-    unsigned char i, row = (top >> 3) + 1;
-    SetPattern(0);                      /* pattern 0: the paper */
+    SetPattern(0);
     WRectangle(left, top, right, bottom);
-    /* the banner: cards coloured yellow (the colour map; none in the
-       Classic theme), text over them */
-    theme_rect(win.x + 1, win.w - 2, row, BANNER_ROWS, YELLOW);
     UseFont(FONT_UI);
     currentMode = SET_BOLD;
-    WPutString("Hello from C on Veranda", left + 16, row * 8 + 14);
+    text("Wi-Fi networks", left + 12, top + 16);
     currentMode = 0;
-    WPutString("Click in the window to draw a dot. File > Save keeps them.", left + 16, row * 8 + 26);
+    text("The card uses 2.4 GHz only. Hidden networks are not listed.", left + 140, top + 16);
     UseSystemFont();
-    for (i = 0; i < ndots; ++i)
-        draw_dot(dots[i].x, dots[i].y);
-    show_status();
+    draw_list();
+    draw_msg();
+    draw_status();
 }
 
-/*---------------------------------------------------------------
-  Files. save_to and open_from work in the current folder, which the
-  dialog has made the one the user chose.
- ---------------------------------------------------------------*/
-#define TEMP "~APP.TMP"                 /* written first, then renamed */
-
-/* 0: saved */
-unsigned char save_to(const char *name)
+static void say(const char *s)
 {
-    unsigned char h, e;
-    h = FOpen(TEMP, 'w');
-    if (h < 2)                          /* a handle is 2 or more */
-        return 1;
-    FWrite(h, (void *)magic, 4);
-    FWrite(h, &ndots, 1);
-    FWrite(h, dots, ndots * sizeof(struct dot));
-    FClose(h);
-    /* the new file takes the name; the old one goes only after that */
-    e = vr_commit(TEMP, name);
-    if (e != VC_OK) {
-        vr_alert(VA_OK, "The dots were not saved.", vr_commit_text(e));
-        return 1;
-    }
-    strcpy(docname, name);
-    appUnsaved = 0;                     /* nothing left to save */
-    return 0;
+    strncpy(msg, s, sizeof msg - 1);
+    msg[sizeof msg - 1] = 0;
+    draw_msg();
+#ifdef WIFI_TEST
+    LogText((void *)msg);
+#endif
 }
 
-/* 0: opened */
-unsigned char open_from(const char *name)
+/*---------------------------------------------------------------- known networks */
+static const char kname[] = "WIFI.LST";
+
+static void known_load(void)
 {
-    static char head[4];
-    unsigned char h, n = 0, ok = 0;
-    h = FOpen((void *)name, 'r');
+    static char buf[800];
+    unsigned char h;
+    unsigned int n, i, s;
+    nknown = 0;
+    vr_cd(VR_DATA);
+    h = FOpen((void *)kname, 'r');
     if (h < 2)
-        return 1;
-    if (FRead(h, head, 4) == 4 && memcmp(head, magic, 4) == 0
-        && FRead(h, &n, 1) == 1 && n <= MAXDOTS
-        && FRead(h, dots, n * sizeof(struct dot)) == n * sizeof(struct dot))
-        ok = 1;
+        return;
+    n = FRead(h, buf, sizeof buf - 1);
     FClose(h);
-    if (!ok) {                          /* (the dots may be half read: start again) */
-        ndots = 0;
-        docname[0] = 0;
-        appUnsaved = 0;
-        vr_alert(VA_OK, "This is not a file of dots.", APP_NAME " opens the files it saves.");
-        return 1;
+    if (n > sizeof buf - 1)
+        return;
+    buf[n] = 0;
+    for (i = s = 0; i <= n && nknown < MAXKNOWN; ++i)
+        if (buf[i] == 13 || buf[i] == 10 || buf[i] == 0) {
+            buf[i] = 0;
+            if (wp_known(buf + s, kssid[nknown], kpw[nknown]))
+                ++nknown;
+            s = i + 1;
+        }
+}
+
+static void known_save(void)
+{
+    unsigned char h, i;
+    vr_cd(VR_DATA);
+    h = FOpen((void *)kname, 'w');
+    if (h < 2) {
+        say("WIFI.LST could not be written.");
+        return;
     }
-    ndots = n;
-    strcpy(docname, name);
-    appUnsaved = 0;
+    for (i = 0; i < nknown; ++i) {
+        FWrite(h, kssid[i], strlen(kssid[i]));
+        FWrite(h, "|", 1);
+        FWrite(h, kpw[i], strlen(kpw[i]));
+        FWrite(h, "\r\n", 2);
+    }
+    FClose(h);
+}
+
+static void known_add(const char *s, const char *p)
+{
+    unsigned char i;
+    for (i = 0; i < nknown; ++i)
+        if (!strcmp(kssid[i], s))
+            break;
+    if (i == nknown) {
+        if (nknown == MAXKNOWN) {               /* the oldest goes */
+            memmove(kssid[0], kssid[1], sizeof kssid[0] * (MAXKNOWN - 1));
+            memmove(kpw[0], kpw[1], sizeof kpw[0] * (MAXKNOWN - 1));
+            i = MAXKNOWN - 1;
+        } else
+            ++nknown;
+    }
+    strcpy(kssid[i], s);
+    strcpy(kpw[i], p);
+    known_save();
+}
+
+static const char *known_pw(const char *s)
+{
+    unsigned char i;
+    for (i = 0; i < nknown; ++i)
+        if (!strcmp(kssid[i], s))
+            return kpw[i];
     return 0;
 }
 
-static char pick[VRF_NAME + 1];         /* the name the dialog gives */
-
-/* File > Save: the dialog, then the file. 0: saved */
-static unsigned char save(void)
+/*---------------------------------------------------------------- the modem */
+static void sendstr(const char *s)
 {
-    unsigned char h, there;
-    strcpy(pick, docname[0] ? docname : "Dots.dot");
-    vr_file_types = "Dots:DOT";         /* the dialog's type filter */
-    if (!vr_file(VRF_SAVE, "Save the dots", pick))
-        return 1;                       /* cancelled */
-    h = FOpen(pick, 'r');               /* there already? ask first */
-    if (h >= 2) {
-        there = dosStatus < 20;         /* (the card's status: 20 and up an error, as "not found") */
-        FClose(h);
-        if (there && strcmp(pick, docname) != 0 && vr_ask_replace(pick) != YES)
-            return 1;
-    }
-    return save_to(pick);
+    while (*s)
+        ser_byte(*s++);
 }
 
-/* work not saved: ask. 1: go on (saved, or not wanted) */
-static unsigned char may_drop(void)
+static void next_cmd(void);
+
+static void start_job(unsigned char j)
 {
-    if (!(appUnsaved & 0x80))
+    job = j;
+    qi = 0;
+    next_cmd();
+}
+
+static void add(const char *s)
+{
+    strcpy(q[qn++], s);
+}
+
+static void job_done(unsigned char ok);
+
+static void next_cmd(void)
+{
+    const char *c;
+    if (qi == qn) {
+        qn = qi = 0;
+        mst = M_IDLE;
+        job_done(1);
+        return;
+    }
+    c = q[qi++];
+    nlen = 0;
+    t0 = ser_frames;
+    tmax = 180;
+    if (c[2] == 'W')
+        tmax = 900;                     /* a scan or a join: the modem is busy for seconds */
+    sendstr(c);
+    ser_byte(13);
+    if (c[2] == 'B') {                  /* a new rate: the UART follows once the command has left */
+        while (!ser_sent())
+            ;
+        ser_setdiv(ser_div(SER_X14, c[3] == '1' ? 1152 : 576));
+        mst = M_BAUD;
+        tmax = 60;
+        return;
+    }
+    mst = M_WAIT;
+}
+
+static void line_in(void)
+{
+    char s[WP_SSID + 1], ip[16];
+    int r;
+    unsigned char l, k;
+    nl[nlen] = 0;
+    if (!nlen)
+        return;
+    if (mst == M_SYNC) {
+        k = !strcmp(nl, "OK") ? 1 : !strcmp(nl, "ERROR") ? 2 : 0;
+        if (k)
+            sreply = k;                 /* (handed to ser_sync_tick once a pass) */
+        return;
+    }
+    if (mst != M_WAIT)
+        return;
+    if (!strcmp(nl, "OK")) {
+        next_cmd();
+        return;
+    }
+    if (!strcmp(nl, "ERROR")) {
+        qn = qi = 0;
+        mst = M_IDLE;
+        job_done(0);
+        return;
+    }
+    if (nl[0] == 'A' && nl[1] == 'T')
+        return;                         /* an echo */
+    if (!strncmp(nl, "Zimodem", 7)) {
+        strncpy(fw, nl, sizeof fw - 1);
+        return;
+    }
+    if ((k = wp_banner(nl, s, ip)) != 0) {
+        wstate = k;
+        strcpy(cur_ssid, s);
+        strcpy(cur_ip, ip);
+        return;
+    }
+    if (job == J_SCAN && nnet < MAXNET && wp_scan(nl, nets[nnet].ssid, &r, &l)) {
+        nets[nnet].rssi = r;
+        nets[nnet].lock = l;
+        ++nnet;
+        return;
+    }
+    if (q[qi - 1][2] == 'I' && q[qi - 1][3] == '2' && nl[0] >= '0' && nl[0] <= '9')
+        strncpy(cur_ip, nl, sizeof cur_ip - 1);
+}
+
+/* the list sorted by signal, strongest first */
+static void sort_nets(void)
+{
+    unsigned char i, j;
+    struct net t;
+    for (i = 1; i < nnet; ++i)
+        for (j = i; j > 0 && nets[j].rssi > nets[j - 1].rssi; --j) {
+            t = nets[j];
+            nets[j] = nets[j - 1];
+            nets[j - 1] = t;
+        }
+}
+
+static void test_step(void);
+
+static void job_done(unsigned char ok)
+{
+    static char m[80];
+    switch (job) {
+    case J_START:
+    case J_STATUS:
+        say(ok ? "Modem status read." : "The modem did not answer the status commands.");
+        break;
+    case J_SCAN:
+        sort_nets();
+        sel = 0;
+        utoa(nnet, m, 10);
+        strcat(m, ok ? " networks found." : " networks (the scan ended with ERROR).");
+        draw_list();
+        say(m);
+        break;
+    case J_JOIN:
+        if (ok) {
+            wstate = WP_JOINED;
+            strcpy(cur_ssid, join_ssid);
+            known_add(join_ssid, join_pw);
+            strcpy(m, "Joined ");
+            strcat(m, join_ssid);
+            strcat(m, " ");
+            strcat(m, cur_ip);
+            strcat(m, ". W keeps it in the modem.");
+            draw_list();
+        } else {
+            strcpy(m, "Could not join ");
+            strcat(m, join_ssid);
+            strcat(m, " (wrong password, or not in range).");
+        }
+        say(m);
+        break;
+    case J_SAVE:
+        say(ok ? "Saved in the modem (at 115200 baud): it joins by itself at power-on."
+               : "The modem did not save it.");
+        break;
+    }
+    job = J_NONE;
+    draw_status();
+#ifdef WIFI_TEST
+    test_step();
+#endif
+}
+
+static unsigned char ready(void)
+{
+    if (mst == M_IDLE && job == J_NONE)
         return 1;
-    switch (vr_alert(VA_YNC, "Save the dots first?", "If you don't, they are lost.")) {
-    case YES: return save() == 0;
-    case NO:  return 1;
-    default:  return 0;                 /* Cancel */
+    say(uart ? "The modem is busy, or not found." : "There is no serial card.");
+    return 0;
+}
+
+static void do_scan(void)
+{
+    if (!ready())
+        return;
+    nnet = 0;
+    draw_list();
+    say("Scanning (a few seconds)...");
+    add("ATW");
+    start_job(J_SCAN);
+}
+
+static void do_join(const char *s, const char *p)
+{
+    if (!ready())
+        return;
+    if (!wp_ssid_ok(s) || !wp_pw_ok(p)) {
+        say("The modem cannot take a name with a comma or a quote, or such a password.");
+        return;
+    }
+    strcpy(join_ssid, s);
+    strcpy(join_pw, p);
+    strcpy(q[0], "ATW\"");
+    strcat(q[0], s);
+    strcat(q[0], ",");
+    strcat(q[0], p);
+    strcat(q[0], "\"");
+    qn = 1;
+    add("ATI2");
+    say("Joining (up to 10 seconds)...");
+    start_job(J_JOIN);
+}
+
+static void do_save(void)
+{
+    if (!ready())
+        return;
+    add("ATB115200");
+    add("AT");
+    add("AT&W");
+    add("ATB57600");
+    add("AT");
+    say("Saving in the modem...");
+    start_job(J_SAVE);
+}
+
+static void do_status(void)
+{
+    if (!ready())
+        return;
+    add("ATI");
+    add("ATI2");
+    start_job(J_STATUS);
+}
+
+static void entry_start(unsigned char e)
+{
+    entry = e;
+    elen = 0;
+    ebuf[0] = 0;
+    draw_msg();
+}
+
+static void join_selected(void)
+{
+    const char *p;
+    if (!nnet || !ready())
+        return;
+    strcpy(join_ssid, nets[sel].ssid);
+    p = known_pw(join_ssid);
+    if (p)
+        do_join(join_ssid, p);
+    else if (!nets[sel].lock)
+        do_join(join_ssid, "");
+    else
+        entry_start(E_PW);
+}
+
+static void tick(void)
+{
+    unsigned int n, i;
+    unsigned char c;
+    if (mst == M_OFF)
+        return;
+    ser_wake();
+    if (mst == M_SYNC && ser_sync_new) {
+        ser_sync_new = 0;
+        nlen = 0;
+    }
+    n = ser_get(rx, sizeof rx);
+    for (i = 0; i < n; ++i) {
+        c = rx[i];
+        if (c == 13 || c == 10) {
+            line_in();
+            nlen = 0;
+        } else if (c >= 32 && c < 127 && nlen < sizeof nl - 1)
+            nl[nlen++] = c;
+    }
+    if (mst == M_SYNC) {
+        c = ser_sync_tick(sreply);
+        sreply = 0;
+        if (c == 1) {
+            mst = M_IDLE;
+            add("ATE0");
+            add("ATI");
+            add("ATI2");
+            start_job(J_START);
+        } else if (c == 2) {
+            mst = M_IDLE;
+            uart = 0;
+            say("The modem does not answer (115200 to 9600 baud).");
+            draw_status();
+        }
+        return;
+    }
+    if ((mst == M_WAIT || mst == M_BAUD) && ser_frames - t0 > tmax) {
+        if (mst == M_BAUD) {
+            next_cmd();
+            return;
+        }
+        qn = qi = 0;
+        mst = M_IDLE;
+        say("The modem did not answer in time.");
+        job_done(0);
     }
 }
 
-/*---------------------------------------------------------------
-  The menus: tables in GEOS's layout. A menu: its rectangle (top,
-  bottom, left, right; the desktop places a sub menu under its item),
-  the flags and item count, then the items: text, kind, function or
-  sub menu. "\t" puts a key at the right; "\x1f" a line above.
- ---------------------------------------------------------------*/
-static void m_about(void), m_quit(void), m_new(void), m_open(void), m_save(void);
+static void modem_start(void)
+{
+    uart = ser_probe();
+    if (!uart)
+        return;
+    bank = BankAlloc(1);
+    if (!bank) {
+        uart = 0;
+        say("Not enough memory (1 RAM bank).");
+        return;
+    }
+    ser_rxbank = bank;
+    intFirstVector = VR_FN(SerIrq);
+    asideVector = VR_FN(ser_aside);
+    ser_fast = 1;                       /* 16 polls a frame, as vrnet: a scan's burst at 57600 (or 115200 while saving) */
+    if (ser_open(uart, ser_div(SER_X14, 1152), 0)) {
+        uart = 0;
+        return;
+    }
+    mst = M_SYNC;
+    ser_sync(SER_X14, 576);
+}
 
+static void modem_stop(void)
+{
+    if (mst != M_OFF) {
+        ser_stop();
+        intFirstVector = 0;
+        asideVector = 0;
+        BankFree(bank);
+        mst = M_OFF;
+    }
+}
+
+/*---------------------------------------------------------------- menus */
+static void m_about(void), m_quit(void), m_scan(void), m_join(void), m_other(void), m_save(void), m_status(void);
 struct item  { const char *text; unsigned char kind; void *p; };
 struct menu2 { unsigned char top, bottom; unsigned int left, right; unsigned char flags; struct item i[2]; };
-struct menu3 { unsigned char top, bottom; unsigned int left, right; unsigned char flags; struct item i[3]; };
-
-/* widths: wide enough for the longest item (make them wider if you add longer ones) */
-static struct menu2 app_menu = { 14, 14 + 2 * 14, 0, 150, VERTICAL | 2, {
+struct menu5 { unsigned char top, bottom; unsigned int left, right; unsigned char flags; struct item i[5]; };
+static struct menu2 app_menu = { 14, 14 + 2 * 14, 0, 170, VERTICAL | 2, {
     { "About " APP_NAME "...", MENU_ACTION, m_about },
     { "\x1f" "Quit\tCtrl Q", MENU_ACTION, m_quit } } };
-static struct menu3 file_menu = { 14, 14 + 3 * 14, 0, 120, VERTICAL | 3, {
-    { "New\tCtrl N", MENU_ACTION, m_new },
-    { "Open...\tCtrl O", MENU_ACTION, m_open },
-    { "Save...\tCtrl S", MENU_ACTION, m_save } } };
-static const char *const bar_names[2] = { APP_NAME, "File" };
+static struct menu5 wifi_menu = { 14, 14 + 5 * 14, 0, 170, VERTICAL | 5, {
+    { "Scan\tS", MENU_ACTION, m_scan },
+    { "Join the chosen\tReturn", MENU_ACTION, m_join },
+    { "Other network...\tH", MENU_ACTION, m_other },
+    { "\x1f" "Save in the modem\tW", MENU_ACTION, m_save },
+    { "Status\tI", MENU_ACTION, m_status } } };
+static const char *const bar_names[2] = { APP_NAME, "Wi-Fi" };
 static struct menu2 bar = { 0, 14, 0, 0, HORIZONTAL | UN_CONSTRAINED | 2, {
     { APP_NAME, SUB_MENU, &app_menu },
-    { "File", SUB_MENU, &file_menu } } };
+    { "Wi-Fi", SUB_MENU, &wifi_menu } } };
 
-/* each action first closes the menu (GotoFirstMenu): the dialogs need it */
 static void m_about(void)
 {
     GotoFirstMenu();
-    vr_alert(VA_OK, APP_NAME " 1.0", "Made with the Veranda SDK's C template.");
+    vr_alert(VA_OK, APP_NAME " 1.0", "Wi-Fi for the card's Zimodem. Robert Coppedge, with the Veranda SDK.");
 }
-
 static void m_quit(void)
 {
     GotoFirstMenu();
-    if (may_drop())
-        EnterDeskTop();                 /* back to the desktop */
+    if (mst != M_OFF && mst != M_SYNC && mst != M_IDLE)
+        return;                         /* (a command is out: wait for it) */
+    if (mst == M_IDLE) {
+        sendstr("ATZ\r");               /* the modem's own saved settings back */
+        while (!ser_sent())
+            ;
+    }
+    modem_stop();
+    EnterDeskTop();
 }
+static void m_scan(void)   { GotoFirstMenu(); do_scan(); }
+static void m_join(void)   { GotoFirstMenu(); join_selected(); }
+static void m_other(void)  { GotoFirstMenu(); if (ready()) entry_start(E_SSID); }
+static void m_save(void)   { GotoFirstMenu(); do_save(); }
+static void m_status(void) { GotoFirstMenu(); do_status(); }
 
-static void m_new(void)
-{
-    GotoFirstMenu();
-    if (!may_drop())
-        return;
-    ndots = 0;
-    docname[0] = 0;
-    appUnsaved = 0;
-    draw_body();
-}
-
-static void m_open(void)
-{
-    GotoFirstMenu();
-    if (!may_drop())
-        return;
-    pick[0] = 0;
-    vr_file_types = "Dots:DOT";
-    if (vr_file(VRF_OPEN, "Open dots", pick))
-        open_from(pick);
-    draw_body();
-}
-
-static void m_save(void)
-{
-    GotoFirstMenu();
-    save();
-    show_status();
-}
-
-/*---------------------------------------------------------------
-  The mouse and the keys
- ---------------------------------------------------------------*/
-void add_dot(unsigned int x, unsigned int y)
-{
-    if (ndots == MAXDOTS)
-        return;
-    dots[ndots].x = x;
-    dots[ndots].y = y;
-    ++ndots;
-    draw_dot(x, y);
-    appUnsaved = 0x80;                  /* bit 7: work not saved */
-    show_status();
-}
-
-/* a press or a release of the button anywhere but the menus */
+/*---------------------------------------------------------------- input */
 static void press(void)
 {
     unsigned int x = mouseXPos, y = mouseYPosW;
-    if (mouseData & 0x80)               /* bit 7: a release */
+    unsigned char i;
+    if (mouseData & 0x80)
         return;
     switch (vr_win_hit(&win, x, y)) {
-    case VW_XCLOSE:                     /* the close box */
+    case VW_XCLOSE:
         m_quit();
         break;
-    case VW_BODY:                       /* below the banner, inside the edge */
-        if (y > (((top >> 3) + 1 + BANNER_ROWS) << 3) + 4 && y < bottom - 4
-            && x > left + 4 && x < right - 4)
-            add_dot(x, y);
+    case VW_BODY:
+        for (i = 0; i < nnet; ++i)
+            if (y + 11 >= ROWY(i) && y + 11 < ROWY(i) + 14) {
+                sel = i;
+                draw_list();
+            }
         break;
     }
 }
 
-/* a key: keyData; keyDataMods says Ctrl (2) and arrow keys (KEYM_ARROW) */
+static void entry_key(unsigned int k)
+{
+    if (k == KEY_ESC) {
+        entry = E_NONE;
+        say("Cancelled.");
+        return;
+    }
+    if (k == KEY_F1) {
+        showpw ^= 1;
+    } else if (k == KEY_LEFT) {
+        if (elen)
+            ebuf[--elen] = 0;
+    } else if (k == 13) {
+        if (entry == E_SSID) {
+            if (!wp_ssid_ok(ebuf)) {
+                say("Type a name of 1 to 32 characters, without a comma or a quote.");
+                return;
+            }
+            strcpy(join_ssid, ebuf);
+            entry_start(E_PW);
+            return;
+        }
+        entry = E_NONE;
+        draw_msg();
+        do_join(join_ssid, ebuf);
+        return;
+    } else if (k >= 32 && k < 127 && elen < (entry == E_SSID ? WP_SSID : WP_PW)) {
+        ebuf[elen++] = (char)k;
+        ebuf[elen] = 0;
+    }
+    draw_msg();
+}
+
 static void key(void)
 {
-    if ((keyDataMods & (2 | KEYM_ARROW)) != 2)
-        return;                         /* only Ctrl + a letter here */
-    switch (keyData & 0x1F) {
-    case 'Q' & 0x1F: m_quit(); break;
-    case 'N' & 0x1F: m_new(); break;
-    case 'O' & 0x1F: m_open(); break;
-    case 'S' & 0x1F: m_save(); break;
+    unsigned int k = keyData;
+    if (entry) {
+        entry_key(k);
+        return;
+    }
+    if ((keyDataMods & (2 | KEYM_ARROW)) == 2) {
+        if ((k & 0x1F) == ('Q' & 0x1F))
+            m_quit();
+        return;
+    }
+    switch (k) {
+    case KEY_UP:   if (sel) { --sel; draw_list(); } break;
+    case KEY_DOWN: if (sel + 1 < nnet) { ++sel; draw_list(); } break;
+    case 13:       join_selected(); break;
+    case 's': case 'S': do_scan(); break;
+    case 'h': case 'H': if (ready()) entry_start(E_SSID); break;
+    case 'w': case 'W': do_save(); break;
+    case 'i': case 'I': do_status(); break;
+    case 'q': case 'Q': m_quit(); break;
     }
 }
+
+/*---------------------------------------------------------------- test build */
+#ifdef WIFI_TEST
+/* the smoke test's script (tools/wifi/smoke.sh): each step when the one
+   before is done; WIFI_STOP=n stops after step n (for a screenshot) */
+#ifndef WIFI_STOP
+#define WIFI_STOP 99
+#endif
+static unsigned char tstep;
+/* the end of a test run: the emulator stops with its dump (-dump V: the
+   screen, for the screenshot), as Veranda's own gates do (jmp $FFFF) */
+static void test_end(const char *s)
+{
+    LogText(s);
+    asm("jmp $FFFF");
+}
+static void test_step(void)
+{
+    static char m[60];
+    if (tstep >= WIFI_STOP) {
+        test_end("WIFI TEST STOPPED");
+    }
+    switch (tstep++) {
+    case 0: LogText("WIFI STEP SCAN"); do_scan(); break;
+    case 1:
+        strcpy(m, "WIFI SCANNED ");
+        utoa(nnet, m + strlen(m), 10);
+        LogText(m);
+        LogText("WIFI STEP JOIN BAD");
+        do_join("Pringles", "wrongpass"); break;
+    case 2: LogText(wstate == WP_JOINED ? "WIFI BAD JOINED (WRONG)" : "WIFI BAD REFUSED");
+        LogText("WIFI STEP HIDDEN");
+        entry_start(E_SSID);
+        { const char *s = "Pringles"; while (*s) entry_key(*s++); entry_key(13); }
+        { const char *s = "crunchy123"; while (*s) entry_key(*s++); }
+        draw_msg();
+#if WIFI_STOP == 20
+        test_end("WIFI TEST STOPPED");     /* the password box, for a screenshot */
+#endif
+        entry_key(13); break;
+    case 3:
+        strcpy(m, wstate == WP_JOINED ? "WIFI JOINED " : "WIFI NOT JOINED ");
+        strcat(m, cur_ip);
+        LogText(m);
+        LogText("WIFI STEP SAVE"); do_save(); break;
+    case 4: LogText("WIFI STEP STATUS"); do_status(); break;
+    case 5:
+        known_load();
+        strcpy(m, "WIFI KNOWN ");
+        utoa(nknown, m + strlen(m), 10);
+        LogText(m);
+        LogText("WIFI STEP SCAN2"); do_scan(); break;
+    case 6:
+        strcpy(m, "WIFI SERIAL LOST ");
+        utoa(ser_lost, m + strlen(m), 10);
+        strcat(m, " OVERRUNS ");
+        utoa(ser_oe, m + strlen(m), 10);
+        LogText(m);
+        test_end("WIFI TEST DONE");
+    }
+}
+#endif
 
 int main(void)
 {
-    vr_home(r0L);                       /* (r0L: how it was started) the first Open and Save in Documents */
     vr_alert_icon = vr_icon;
-
-    theme_load();                       /* the user's colours, light or dark */
+    theme_load();
     theme_palette();
     SetPattern(0);
     WRectangle(0, 0, 639, 479);
-    theme_rect(0, 80, 2, 58, theme.desk);       /* the desktop colour */
+    theme_rect(0, 80, 2, 58, theme.desk);
     vr_win(&win, APP_NAME);
     left = win.x * 8 + 1;
     right = (win.x + win.w) * 8 - 2;
     top = vr_win_top(&win);
     bottom = vr_win_bottom(&win);
+    known_load();
+    strcpy(msg, "Looking for the Wi-Fi card...");
+    modem_start();
+    if (!uart)
+        strcpy(msg, "There is no serial card (or the modem's UART does not answer).");
     draw_body();
-
-    theme_menus();                      /* the menu bar in the Veranda look */
+    theme_menus();
     bar.right = vr_bar_end(bar_names, 2);
     DoMenu((void *)&bar, 0);
     otherPressVec = VR_FN(press);
     keyVector = VR_FN(key);
-    LogText("VERANDA WIFI RUNNING");      /* the emulator's console; nothing on hardware */
-    return 0;                           /* Veranda's main loop takes over */
+    appMain = VR_FN(tick);
+    LogText("VERANDA WIFI RUNNING");
+    return 0;
 }

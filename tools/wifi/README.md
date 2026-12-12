@@ -1,0 +1,30 @@
+# Building this branch (robert/wifi)
+
+This branch is a local working copy of Veranda 1.0.8 (https://github.com/veranda-x16/veranda, MIT, Marcin Spoczynski) for the Wi-Fi work. The remote `upstream` has its push address set to `DISABLED`. Nothing is pushed anywhere. Our own files are in `tools/wifi/`, `docs/wifi-phase2-plan.md`, `.gitattributes` and `.vscode/tasks.json`; no upstream file is changed.
+
+## Why the build runs in WSL
+
+- Upstream builds with cc65 at commit 547d923 on Linux. On Windows `cl65` loses the quotes of `-DVR_BUILD='"..."'` (the apps then fail with "Invalid suffix .8 on floating constant"), and the Makefiles need a POSIX shell.
+- `apps/console/con.cfg` and `con.h` cannot be files on Windows (`con` is a device name). This copy uses `git config core.sparseCheckout true` with `.git/info/sparse-checkout` excluding those two, and `core.protectNTFS false` so Git accepts them in its index. The WSL build clones the repository again inside Linux, where they exist. If you re-clone on Windows: `git clone --no-checkout`, set those two config values and the sparse file, then `git checkout`.
+- `core.autocrlf` is `false` in this clone, so files stay LF as upstream has them.
+
+## One-time setup (done on DADS on 2026-12-12)
+
+In WSL Ubuntu (no sudo needed):
+
+    cd /mnt/d/Vintage/src/veranda-x16 && tools/ci/setup.sh cc65     # cc65 547d923 into ~/ci-tools/cc65 (about 15 s)
+    python3 -m venv --without-pip ~/venv-veranda
+    curl -fsSL -o /tmp/get-pip.py https://bootstrap.pypa.io/get-pip.py && ~/venv-veranda/bin/python /tmp/get-pip.py -q
+    ~/venv-veranda/bin/pip install -q pillow                          # Veranda's icon and picture tools need it
+
+## Build
+
+- VS Code: Terminal > Run Build Task (Ctrl+Shift+B), "Veranda: build package (WSL)".
+- Or: `tools\wifi\build-wifi.cmd [REF]`. Default REF is the working tree (HEAD plus modified and new files); a tag or commit builds that.
+- Output: `build/wsl-dist/` is the SD-card package (`VERANDA/`, `DOCUMENTS/`, `PC/`, `SHOP/` for the optional programs) and `kernel/` with VERANDA.PRG, VERANDA.SYS, RBOOT, RESCUE. `build/` is ignored by Git.
+- The package lacks the programs from Veranda's sibling repositories (Write, Calc, games, players); `mkdist` warns for each. They are not needed for the Wi-Fi work.
+- Build id: the commit's short hash (override with `VERANDA_BUILD`). It goes into `UPDATE.LST`, so an update from this branch is told apart from a release.
+
+## Does it reproduce the 1.0.8 release?
+
+`tools\wifi\repro-check.cmd` builds tag v1.0.8 with the release's build id (b65716c) and date (2026-12-09) and compares it with `veranda-1.0.8-sdcard.zip` (`tools/wifi/compare.py`). Result on 2026-12-12: the kernel (VERANDA.PRG, VERANDA.SYS, RBOOT, RESCUE) is byte-identical; of 57 files the package shares with the release, 55 are identical once the 5-byte pack time that `tools/vpack.py` writes into every `.cvt` header is ignored (without ignoring it: 24 identical, 33 differ only in those bytes). `UPDATE.LST` and `SHOP.LST` differ because the optional programs from the sibling repositories are not built here and the pack time changes the CRCs. The release's Write, Calc, dictionaries and templates come from those siblings.

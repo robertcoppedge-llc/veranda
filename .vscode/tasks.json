@@ -1,0 +1,25 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Veranda: build package (WSL)",
+      "type": "shell",
+      "command": "${workspaceFolder}\\tools\\wifi\\build-wifi.cmd",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      }
+    },
+    {
+      "label": "Veranda: check the 1.0.8 build reproduces",
+      "type": "shell",
+      "command": "${workspaceFolder}\\tools\\wifi\\repro-check.cmd",
+      "problemMatcher": []
+    }
+  ]
+}

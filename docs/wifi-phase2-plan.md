@@ -148,3 +148,9 @@ Nothing is copied yet. The credits log `D:\Vintage\docs\gui\CREDITS.md` has the 
 3. Whether to try the Linux build of the modem emulator, or the Python fake first (recommended).
 4. Whether to pull the SD card once for the first install (needed), and when.
 5. Whether to offer the app and the upstream notes to Marcin after it works.
+
+## 10. Board test and pulling builds from the laptop (added 2026-12-12)
+
+- Board-tested 2026-12-12: join works on the real card (Robert joined Wi-Fi with Veranda Wi-Fi on his X16, and Veranda Web then reached the internet). Scan, hidden names, save in the modem and the known list: not reported on the board yet.
+- Pulling a build from the laptop through Veranda Update's "a PC on my network" source, what Update does with an app that is not in UPDATE.LST (it keeps it: Update never deletes a file its list does not name), the exact steps on the X16, and the phase 3 notes (pushing any app build and running a smoke test on the hardware) are in the next document: docs/wifi-phase3-notes.md in the repository (a copy: D:\Vintage\docs\gui\veranda-wifi-phase3-notes.md).
+- The scripts: tools/wifi/serve-package.sh (the 1.0.8 release the card has, plus Veranda Wi-Fi, with a manifest that is the release's plus one line), tools/wifi/serve-wifi.cmd (builds it and serves it on port 8644), and VS Code tasks of the same names.

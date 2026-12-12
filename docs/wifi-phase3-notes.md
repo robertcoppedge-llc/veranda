@@ -1,0 +1,91 @@
+# Veranda Wi-Fi: pulling builds from the laptop, and phase 3
+
+Written 2026-12-12 (Chicago time), branch `wifi` of the local Veranda copy. Read in the 1.0.8 source: marked "read". Run here: marked "tested". Not run on the X16: marked "not tested on the board".
+
+## 1. What Veranda Update does with an app that is not in UPDATE.LST (read)
+
+**It keeps it.** The GitHub channel and the PC channel (`PC/update_server.py`) are the same code: apps/update/job.c and man.c do the work, and only the address the list and the files come from differs (main.c, cfg.c: `source=github` or `source=pc`, `pc=host:port`).
+
+- job.c's header says it: "every file the manifest does not name stay as they are; a file no longer in the manifest is not deleted". The only `FDelete` in the program removes a downloaded temporary file. docs/manual/Veranda-Update.md says the same ("What it never touches": `/DOCUMENTS`, the settings in `/VERANDA/.SYSTEM`, any file the list does not name).
+- Check compares each file the manifest names with the card's file (size and CRC-32): new, changed or same. A file the card has that the list does not name is not looked at.
+- Update fetches only the new and changed files to `/VERANDA/.SYSTEM/UPD/`, checks each, and only when all have come whole moves the card's old files to `/VERANDA/.SYSTEM/OLD/<build>/` and the new ones into place (apps and other files first; the system files, which need a restart, last). One undo is kept.
+- **Undo last update** puts back what the update replaced and removes only the files that update added. A file the update never touched stays.
+- The "opt" lines (Veranda Shop's optional programs) are fetched only for a card that already has them; a card without them gets nothing, and none is deleted.
+- Limits worth knowing (man.c, `okpath`): paths must start with `VERANDA/`, `PC/` or `DOCUMENTS/`, be 63 characters or fewer, and may not contain `/.` or `..`; `VERANDA/UPDATE.LST` and any `.CFG` are never written. Our program's path (`VERANDA/APPS/Internet/Veranda Wi-Fi.cvt`) passes.
+- The one way an update can take something away from Robert's card is a package whose files differ from his, because Update then replaces them (the old ones go to OLD/ and Undo gets them back). That is why the package served below is the release's own bytes plus one file.
+
+## 2. Serving the wifi branch's package from the laptop
+
+### The package: the release the card has, plus Veranda Wi-Fi
+
+`tools/wifi/serve-package.sh` (through `mkserve.py`) makes `build/wifi-serve/`:
+
+- The 1.0.8 release zip (`D:\Vintage\tools\veranda\1.0.8\veranda-1.0.8-sdcard.zip`), unpacked unchanged: all 67 files of its manifest, including Veranda Write, Calc and the other programs from Veranda's sibling repositories.
+- `Veranda Wi-Fi.cvt`, built from this branch, added under `VERANDA/APPS/Internet`.
+- A new `UPDATE.LST`: the release's manifest read and written back with `tools/mkmanifest.py`'s own code, with one more `file` line. Build id `wifi-<commit>` (an `x` is added when apps/wifi has uncommitted changes), the build date, version 1.0.8. The release's pack, z and tag lines are left out (the pack is a GitHub asset; the PC source does not use it).
+- `mkserve.py` stops with an error unless every line of the release's manifest is still there unchanged, the only new line is the Wi-Fi program's, and every file the manifest names is on disk with the size and CRC-32 it says. The 68 "opt" lines (the Shop's programs and doc samples) stay, with no files behind them, as in the release.
+
+Why not the package `build.sh` makes: it has none of the sibling programs (so its manifest would not carry their updates), and every `.cvt` in it differs from the card's in the 5-byte pack time that `tools/vpack.py` writes (so Update would fetch about 1 MB it does not need). The kernel files are not touched either way, so no restart.
+
+What Update will show on the first Check: **1 changed file, Veranda Wi-Fi.cvt (about 19 KB)** (the copy on the card was built earlier, so its pack time and CRC differ; with a byte-identical file it would say "Up to date"). The `UPDATE.LST` on the card is replaced by ours last, so About this X16 then shows build `wifi-<commit>`.
+
+### Starting it
+
+- VS Code: Terminal > Run Task > **"Veranda Wi-Fi: build package and serve it to the X16 (port 8644)"**. It builds in WSL, makes the package, prints the laptop's addresses and serves on port 8644 until you close the terminal or press Ctrl+C. **"... (no build)"** reuses the last build's program. **"Veranda Wi-Fi: make the package only (selftest)"** makes it, serves it on a spare local port for a moment, fetches the list and all 65 files over HTTP, checks their CRC-32 and stops the server.
+- Or `tools\wifi\serve-wifi.cmd [--no-build]` (same thing).
+- The server is `C:\Python314\python.exe build\wifi-serve\PC\update_server.py` (the one in the package: Veranda's, unchanged). It runs in Windows, not WSL, because a server inside WSL is not on the LAN.
+
+### Address and firewall (read from this laptop, 2026-12-12 09:25 Chicago time)
+
+- DADS (this laptop) is **192.168.4.46** now on the Wi-Fi network "Pringles 2" (255.255.252.0, i.e. 192.168.4.0 to 192.168.7.255; Windows calls it Private). It is not 192.168.4.40 any more: DHCP gave out another address, and nothing answered at .40. Use the address the server prints at its start, or `ipconfig`, whenever you start it.
+- Windows Firewall: inbound rules already allow `C:\Python314\python.exe` ("Allow Python Core Executable", any profile, any protocol and port; and "Python" for the Public profile). So **no rule is needed** as long as the server is started with that exact Python, which the script does. If another Python is used, Windows asks the first time (Allow on Private networks) or an inbound TCP 8644 rule for it is needed. Not changed here.
+- Tested: the server started from Windows listened on 0.0.0.0:8644 and answered a request to 192.168.4.46:8644 (UPDATE.LST, 200, 10,507 bytes), then was stopped. A request from the laptop to its own address does not go through the firewall, so a request from the X16 is the real test of that.
+- The server only talks to private addresses (loopback, 10/8, 172.16/12, 192.168/16) and sends plain HTTP, and serves the whole package: only on the home network, never forwarded.
+
+### The steps on the X16 (Robert)
+
+1. The X16 is on the same Wi-Fi network as the laptop (it is, if Veranda Web works).
+2. On the laptop: run the VS Code task above and leave its terminal open. Note the address it prints (`192.168.4.46:8644` at the time of writing).
+3. On the X16, close Veranda Wi-Fi if it is open, then open **Veranda Update** (in the Apps folder: VERANDA/APPS/Veranda Update.cvt).
+4. **Settings > Source...**, choose **a PC on my network**, type `192.168.4.46:8644` (the address the laptop printed, with :8644), OK. (Kept in `/VERANDA/.SYSTEM/UPDATE.CFG`.)
+5. **Update > Check** (C). Expect "1 changed file". If it shows more, or system files, stop and say so: the package is not what it should be.
+6. **Update > Update** (U), confirm. When it ends there is no restart. Open Veranda Wi-Fi again; About this X16 shows build `wifi-<commit>`.
+7. Optional: **Settings > Source...** back to **GitHub releases** (`veranda-x16/veranda`). Our program stays on the card either way (Update never deletes a file its list does not name).
+8. Undo: **Update > Undo last update** puts back the program as it was before.
+9. On the laptop: Ctrl+C in the terminal. (The server is not left running by the scripts.)
+
+Not tested on the board: steps 3 to 8. The Windows server, the list, and every file's CRC-32 over HTTP were tested on the laptop.
+
+## 3. Phase 3: pushing any X16 app build and running a smoke test on the hardware remotely
+
+Goal: from VS Code on the laptop, send an app's build to the X16, run it, and bring back the result.
+
+### What this work already gives (reusable)
+
+- **The Wi-Fi link and its set-up** (Veranda Wi-Fi, `AT&W`): the X16 comes up on the network by itself at power-on.
+- **The pull channel.** Veranda Update's PC source is HTTP from the laptop on port 8644. Its server only serves files its manifest names, each checked against its CRC-32 on every request, to private addresses. The package builder (`mkserve.py`) is a place to add a build: a dev build is one more `file` line.
+- **vrhttp** (sdk/lib/net/vrhttp.c, vrhttp.h; read): a GET at a time from the main loop, with `hsink` called for the body's bytes, Range, redirects, chunked. A new Veranda app can fetch any URL on the laptop into a file this way. **vrnet** gives a plain TCP connection (`net_open`), so an app can also send something back.
+- **Running a program from Veranda** (docs/manual/BASIC-and-back.md; API.md `ToBASIC`, read): an app calls `ToBASIC(command, TOBASIC_KEEP)`: Veranda stays in RAM, BASIC gets the command (the desktop's own "Run GAME.PRG?" types `LOAD` and `RUN` lines with `EXEC`), and when BASIC shows READY again it loads RBOOT and the desktop comes back. Limits (read): the program loads at $0801 and starts with a BASIC line (`10 SYS2061`); at most 38,657 bytes; RAM banks 1 to 43 on 512 KB (1 to 235 on 2 MB), because Veranda keeps the banks above; apps put aside with Alt+Tab are lost; the program has to go back to BASIC when it ends. Robert's rule that X16 apps stay out of Veranda's banks fits this.
+- **Veranda FTP** (a client, read) can download from an FTP server on the laptop (for example pyftpdlib) into the card, and a double-click then runs a .PRG. Nothing new on the X16, but each step is by hand.
+- **The emulator smoke tests** (`tools/wifi/smoke.sh`: fake modem plus the modem-capable x16emu and screenshots from a VRAM dump) are the model for the checks, so a hardware run can be compared with an emulator run of the same build.
+
+### What is missing
+
+1. A way to **start** a pushed build with no one at the X16. Update brings files but does not run them, and no Veranda app listens for a command. (read; nothing in the SDK listens: vrnet only opens connections out.)
+2. A way to get the **result back**. A program run by BASIC has no network (it would have to drive the modem itself), so it should write its result to the card (a text file, and a VRAM dump if a screenshot is wanted, as the emulator's `-dump V` does) and Veranda reads that file when the desktop comes back.
+3. A **screenshot on real hardware**: no Veranda function copies the screen to a file that was found (read: nothing in docs/manual for screenshots); an app can read VERA's VRAM through its registers and write a file, or send it over TCP (640x480 4 bpp is about 154 KB).
+
+### Proposed shape (for Robert to decide)
+
+**Phase 3a, no new X16 code, small.** Let `mkserve.py` take extra files (`--extra VERANDA/DEV/NAME.PRG=build\...\NAME.PRG`) so a dev build is one more `file` line in the manifest (any path under `VERANDA/`, kind `app`; read from man.c: Update makes missing folders). On the X16: Check, Update (a few seconds over Wi-Fi), then open the file in a folder window and OK. The program writes `RESULT.TXT` next to itself; Robert reads it on the X16 or says what it shows. Not tested on the board; a VS Code task "push a build to the X16" would be a wrapper around `serve-wifi.cmd`.
+
+**Phase 3b, one new Veranda app ("Veranda Dev", MIT, our own, in `apps/dev`).** From the template, with vrhttp and vrnet. It asks the laptop (GET `/dev/next`) every few seconds when started (or from the Wi-Fi app's menu), downloads a PRG named in a small JSON or text list to `/DEV`, runs it with `ToBASIC(..., TOBASIC_KEEP)`, and when Veranda is back reads `/DEV/RESULT.TXT` and sends it to the laptop (GET `/dev/report?...` for a few lines, or a TCP connection to a laptop listener for a file). The laptop side is a small Python server next to `update_server.py` (the server's private-address check and CRC checks are worth copying; it is MIT, Marcin Spoczynski's, to be credited if its code is reused). A screenshot is a PRG-side `-dump V`-like routine writing VRAM to `/DEV/SCREEN.BIN`, turned into a PNG on the laptop with `tools/vram2png.py`.
+
+What the app needs that is risky: a pulled program runs with the card's full rights, so the laptop address must be typed once and kept (as Update's source is), only on private addresses, and it asks before each first run ("Run NAME.PRG from 192.168.4.46?"). Only one test at a time: the PRG runs in BASIC's memory, and a PRG that crashes the machine (not back to BASIC) needs a power cycle by hand: that is the limit of "remote" without an SMC reset line. Veranda Dev could call `TOBASIC_RESET` only after the result file is written.
+
+**Not worth doing first:** a remote desktop of the X16 (the screen over TCP) and the Wi-Fi modem's own remote commands: the modem is not reachable while the card sits in the X16 unless Zimodem is put in listen mode, which is a different tool (Zimodem's `ATPORT`, not used here).
+
+### Open questions for phase 3
+- How often may the app poll over Wi-Fi without the modem's keep-alive issues (the card's rate is 57600 in the app, 115200 for saves).
+- Does the machine come back to Veranda after every kind of PRG exit (a game that resets, one that leaves BASIC at a different address)? The manual says only programs that return to BASIC come back.
+- Credits: any code copied from Veranda (vrhttp, update_server.py, the template) keeps its MIT notice and goes in the credits list (D:\Vintage\docs\gui\CREDITS.md).

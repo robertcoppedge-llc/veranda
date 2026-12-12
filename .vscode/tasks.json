@@ -73,6 +73,51 @@
       ],
       "isBackground": true,
       "problemMatcher": []
+    },
+    {
+      "label": "Veranda Wi-Fi: build package and serve it to the X16 (port 8644)",
+      "type": "shell",
+      "command": "${workspaceFolder}\\tools\\wifi\\serve-wifi.cmd",
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "Veranda Wi-Fi: serve the last build to the X16 (no build, port 8644)",
+      "type": "shell",
+      "command": "${workspaceFolder}\\tools\\wifi\\serve-wifi.cmd",
+      "args": [
+        "--no-build"
+      ],
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "Veranda Wi-Fi: make the package only and self-test it (WSL)",
+      "type": "shell",
+      "command": "wsl",
+      "args": [
+        "-d",
+        "Ubuntu",
+        "--cd",
+        "${workspaceFolder}",
+        "bash",
+        "tools/wifi/serve-package.sh",
+        "--selftest"
+      ],
+      "group": "test",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      }
     }
   ]
 }

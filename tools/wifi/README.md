@@ -28,3 +28,9 @@ In WSL Ubuntu (no sudo needed):
 ## Does it reproduce the 1.0.8 release?
 
 `tools\wifi\repro-check.cmd` builds tag v1.0.8 with the release's build id (b65716c) and date (2026-12-09) and compares it with `veranda-1.0.8-sdcard.zip` (`tools/wifi/compare.py`). Result on 2026-12-12: the kernel (VERANDA.PRG, VERANDA.SYS, RBOOT, RESCUE) is byte-identical; of 57 files the package shares with the release, 55 are identical once the 5-byte pack time that `tools/vpack.py` writes into every `.cvt` header is ignored (without ignoring it: 24 identical, 33 differ only in those bytes). `UPDATE.LST` and `SHOP.LST` differ because the optional programs from the sibling repositories are not built here and the pack time changes the CRCs. The release's Write, Calc, dictionaries and templates come from those siblings.
+
+## Serving the package to the X16 (Veranda Update, "a PC on my network")
+
+- VS Code task "Veranda Wi-Fi: build package and serve it to the X16 (port 8644)", or `tools\wifi\serve-wifi.cmd [--no-build]`. It builds in WSL, runs `tools/wifi/serve-package.sh` (the 1.0.8 release the card has, byte for byte, plus Veranda Wi-Fi; `mkserve.py` checks that nothing of the release is dropped), and serves `build/wifi-serve` with Windows Python (C:\Python314, which Windows Firewall already allows) until Ctrl+C.
+- "Veranda Wi-Fi: make the package only and self-test it (WSL)": the same without the server staying up; it serves a spare local port for a moment, fetches every file, checks the CRC-32 and stops.
+- The X16's steps, the address, the firewall and what Update does with extra apps: docs/wifi-phase3-notes.md.

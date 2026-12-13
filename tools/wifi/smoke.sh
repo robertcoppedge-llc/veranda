@@ -21,18 +21,26 @@ export PATH="$HOME/venv-veranda/bin:$HOME/ci-tools/cc65/bin:/usr/local/bin:/usr/
 export CC65_HOME=$HOME/ci-tools/cc65 LD_LIBRARY_PATH=$HOME/sdl2/lib SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
 [ -x "$EMU" ] || { echo "smoke: no $EMU (see tools/wifi/README.md)" >&2; exit 1; }
 [ -f "$KERNEL/VERANDA.PRG" ] || { echo "smoke: run tools/wifi/build.sh first" >&2; exit 1; }
-RUNS=${*:-"full:99 scan:1 badjoin:2 password:20"}
+RUNS=${*:-"full:99 scan:1 badjoin:2 password:20 bootup:0 bootdown:0 bootnone:0"}
 mkdir -p "$SHOTS"
 fail=0
 for run in $RUNS; do
 	name=${run%%:*} stop=${run#*:}
 	D=$REPO/build/wifi-smoke/$name
 	rm -rf "$D"; mkdir -p "$D/b" "$D/fs/VERANDA/.SYSTEM"
-	make -s -C "$REPO/apps/wifi" all SDK="$SDK" OUT="$D/b" CFLAGS="-DWIFI_TEST -DWIFI_STOP=$stop" > "$D/build.log" 2>&1 || { tail "$D/build.log"; exit 1; }
+	make -s -C "$REPO/apps/wifi" all SDK="$SDK" OUT="$D/b" CFLAGS="-DWIFI_TEST -DWIFI_STOP=$stop $([ "${name#boot}" != "$name" ] && echo "-DWIFI_BOOT -DRECHK_FRAMES=60")" > "$D/build.log" 2>&1 || { tail "$D/build.log"; exit 1; }
 	cp "$D/b/Veranda Wi-Fi.cvt" "$D/fs/AUTOSTART.cvt"
 	cp "$KERNEL/VERANDA.PRG" "$KERNEL/VERANDA.SYS" "$D/fs/"
 	port=$((20000 + RANDOM % 20000))
-	python3 -u "$REPO/tools/wifi/fakezim.py" --port $port --log "$D/fakezim.log" > "$D/fakezim.out" 2>&1 &
+	# start-up runs: bootup = the modem saved Pringles and is connected; bootdown = saved but not up yet (ATC);
+	# bootnone = nothing saved, Pringles in WIFI.LST (the program scans and joins it by itself, then saves it)
+	fopt=
+	case $name in
+		bootup) fopt=--joined ;;
+		bootdown) fopt=--saved-down ;;
+		bootnone) printf 'Pringles|crunchy123\r\n' > "$D/fs/VERANDA/.SYSTEM/WIFI.LST" ;;
+	esac
+	python3 -u "$REPO/tools/wifi/fakezim.py" --port $port $fopt --log "$D/fakezim.log" > "$D/fakezim.out" 2>&1 &
 	fpid=$!
 	sleep 0.5
 	(cd "$D/fs" && exec "$EMU" -rom "$ROM" -prg VERANDA.PRG -run -echo -sound none -dump V \
@@ -60,7 +68,18 @@ for run in $RUNS; do
 	fi
 	echo "smoke: $name: $(grep -c . "$D/console.txt") console lines"
 	grep -a "WIFI\|Joined\|Could not\|networks\|Saved" "$D/console.txt" | sed 's/^/    /' | head -30
-	grep -a "SAVED\|JOIN" "$D/fakezim.log" | sed 's/^[0-9.]* /    fake: /'
+	grep -a "SAVED\|JOIN\|RECONN" "$D/fakezim.log" | sed 's/^[0-9.]* /    fake: /'
+	case $name in
+		bootup)
+			grep -q "WIFI BOOT JOINED Pringles 192.168.4.77" "$D/console.txt" || { echo "smoke: FAIL $name: a card already joined was not noticed"; fail=1; }
+			grep -q "RECONNECTED\|SAVED" "$D/fakezim.log" && { echo "smoke: FAIL $name: it changed a modem that was fine"; fail=1; } ;;
+		bootdown)
+			grep -q "WIFI BOOT JOINED Pringles 192.168.4.77" "$D/console.txt" || { echo "smoke: FAIL $name: the saved network was not brought up"; fail=1; }
+			grep -q "RECONNECTED 'Pringles' (ATC)" "$D/fakezim.log" || { echo "smoke: FAIL $name: no ATC"; fail=1; } ;;
+		bootnone)
+			grep -q "WIFI BOOT JOINED Pringles 192.168.4.77" "$D/console.txt" || { echo "smoke: FAIL $name: the known network was not joined"; fail=1; }
+			grep -q "SAVED ssid='Pringles' baud=115200" "$D/fakezim.log" || { echo "smoke: FAIL $name: the join was not saved by itself"; fail=1; } ;;
+	esac
 	if [ "$stop" = 99 ]; then
 		grep -q "WIFI TEST DONE" "$D/console.txt" || { echo "smoke: FAIL $name: no WIFI TEST DONE"; fail=1; }
 		grep -q "WIFI JOINED 192.168.4.77" "$D/console.txt" || { echo "smoke: FAIL $name: the hidden network was not joined"; fail=1; }

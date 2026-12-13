@@ -49,7 +49,24 @@ static char nl[100];
 static unsigned char nlen, sreply;
 static char join_ssid[WP_SSID + 1], join_pw[WP_PW + 1];
 static unsigned char job;               /* what the queue is for */
-enum { J_NONE, J_START, J_SCAN, J_JOIN, J_SAVE, J_STATUS };
+enum { J_NONE, J_START, J_SCAN, J_JOIN, J_SAVE, J_STATUS, J_RECONN };
+
+/* what the program does by itself, so the card is on the network without the user doing it again:
+   - a join is saved in the modem at once (AT&W), so the modem joins at power-on (a join alone is only
+     in the modem's memory: Zimodem writes its settings only with AT&W);
+   - at the start, a saved network that is not up yet (the modem is still connecting after power-on)
+     is looked at again a few times, then reconnected (ATC);
+   - with no network in the modem, or a reconnect that failed, the strongest known network in range
+     is joined (WIFI.LST has its password). */
+#ifndef RECHK_FRAMES
+#define RECHK_FRAMES 180                /* 3 s between two looks */
+#endif
+#define RECHK_TRIES 3
+static unsigned char rechk;             /* looks left before the reconnect */
+static unsigned int t_rechk;
+static unsigned char auto_scan;         /* the scan in progress is for joining a known network */
+static unsigned char auto_save;         /* a join just worked: save it */
+static unsigned char auto_next, auto_pick, tried_conn, tried_scan, boot_auto;
 
 /* text entry in the window */
 enum { E_NONE, E_SSID, E_PW };
@@ -148,7 +165,7 @@ static void draw_msg(void)
         text(entry == E_PW ? "Return joins, Esc cancels, F1 shows or hides the password" : "Return goes on, Esc cancels", left + 12, bottom - 16);
     } else {
         text(msg, left + 12, bottom - 30);
-        text("S scan   Return join   H hidden name   W save in modem   I status   Q quit", left + 12, bottom - 16);
+        text("S scan  Return join  H hidden name  R reconnect  W save  I status  Q quit", left + 12, bottom - 16);
     }
     UseSystemFont();
 }
@@ -287,7 +304,7 @@ static void next_cmd(void)
     nlen = 0;
     t0 = ser_frames;
     tmax = 180;
-    if (c[2] == 'W')
+    if (c[2] == 'W' || c[2] == 'C')
         tmax = 900;                     /* a scan or a join: the modem is busy for seconds */
     sendstr(c);
     ser_byte(13);
@@ -364,6 +381,32 @@ static void sort_nets(void)
 }
 
 static void test_step(void);
+static void do_save(void);
+static void do_scan(void);
+static void do_join(const char *s, const char *p);
+static unsigned char ready(void);
+
+/* the strongest network in the last scan that WIFI.LST has a password for: join it; 1 if started */
+static unsigned char auto_known(void)
+{
+    unsigned char i;
+    const char *p;
+    for (i = 0; i < nnet; ++i) {
+        p = known_pw(nets[i].ssid);
+        if (p) {
+            sel = i;
+            draw_list();
+            do_join(nets[i].ssid, p);
+            return job != J_NONE;
+        }
+    }
+    if (nknown) {                       /* none listed: a hidden network is never in a scan, so try the newest one by name */
+        say("Trying the last known network by name...");
+        do_join(kssid[nknown - 1], kpw[nknown - 1]);
+        return job != J_NONE;
+    }
+    return 0;
+}
 
 static void job_done(unsigned char ok)
 {
@@ -371,7 +414,43 @@ static void job_done(unsigned char ok)
     switch (job) {
     case J_START:
     case J_STATUS:
-        say(ok ? "Modem status read." : "The modem did not answer the status commands.");
+        t_rechk = 0;
+        if (!ok) {
+            say("The modem did not answer the status commands.");
+            rechk = 0;
+        } else if (wstate == WP_JOINED) {
+            strcpy(m, "Already joined: ");
+            strcat(m, cur_ssid);
+            strcat(m, " (");
+            strcat(m, cur_ip);
+            strcat(m, ").");
+            say(m);
+            rechk = 0;
+        } else if (wstate == WP_FAILED && rechk) {
+            strcpy(m, cur_ssid);
+            strcat(m, " is saved in the modem and is not up yet. Looking again...");
+            say(m);
+            t_rechk = ser_frames;
+            --rechk;
+            auto_next = 0;
+        } else {
+            say("Modem status read.");
+            rechk = 0;
+            auto_next = boot_auto;      /* (not joined: at the start the program tries by itself, below) */
+        }
+        break;
+    case J_RECONN:
+        if (ok && wstate == WP_JOINED) {
+            strcpy(m, "Reconnected to ");
+            strcat(m, cur_ssid);
+            strcat(m, " (");
+            strcat(m, cur_ip);
+            strcat(m, ").");
+            say(m);
+        } else {
+            say("The saved network did not come up.");
+            auto_next = boot_auto;
+        }
         break;
     case J_SCAN:
         sort_nets();
@@ -380,6 +459,10 @@ static void job_done(unsigned char ok)
         strcat(m, ok ? " networks found." : " networks (the scan ended with ERROR).");
         draw_list();
         say(m);
+        if (auto_scan) {
+            auto_scan = 0;
+            auto_pick = 1;
+        }
         break;
     case J_JOIN:
         if (ok) {
@@ -390,8 +473,9 @@ static void job_done(unsigned char ok)
             strcat(m, join_ssid);
             strcat(m, " ");
             strcat(m, cur_ip);
-            strcat(m, ". W keeps it in the modem.");
+            strcat(m, ". Saving it in the modem...");
             draw_list();
+            auto_save = 1;
         } else {
             strcpy(m, "Could not join ");
             strcat(m, join_ssid);
@@ -406,6 +490,41 @@ static void job_done(unsigned char ok)
     }
     job = J_NONE;
     draw_status();
+    if (auto_save) {                    /* a join worked: the modem keeps it for power-on */
+        auto_save = 0;
+        do_save();
+        say("Joined. Saving it in the modem so it joins by itself at power-on...");
+        return;
+    }
+    if (auto_pick) {                    /* the scan was for a known network */
+        auto_pick = 0;
+        if (auto_known())
+            return;
+        say(nknown ? "No known network is in range. Select one and press Return."
+                   : "No network set. Select one in the list and press Return.");
+    }
+    if (auto_next) {                    /* not joined after the start: what the program does by itself */
+        auto_next = 0;
+        if (wstate == WP_FAILED && !tried_conn) {
+            tried_conn = 1;
+            say("Reconnecting to the saved network...");
+            add("ATC");
+            add("ATI");
+            add("ATI2");
+            start_job(J_RECONN);
+            return;
+        }
+        if (nknown && !tried_scan) {
+            tried_scan = 1;
+            say("Looking for a known network in range...");
+            auto_scan = 1;
+            do_scan();
+            return;
+        }
+    }
+    if (t_rechk)
+        return;                         /* (looking again in a moment) */
+    boot_auto = 0;
 #ifdef WIFI_TEST
     test_step();
 #endif
@@ -464,8 +583,26 @@ static void do_save(void)
     start_job(J_SAVE);
 }
 
+static void do_reconnect(void)
+{
+    if (!ready())
+        return;
+    rechk = 0;
+    t_rechk = 0;
+    boot_auto = 1;                      /* a failed reconnect goes on to the known networks */
+    tried_conn = 1;
+    say("Reconnecting to the saved network...");
+    add("ATC");
+    add("ATI");
+    add("ATI2");
+    start_job(J_RECONN);
+}
+
 static void do_status(void)
 {
+    boot_auto = 0;
+    rechk = 0;
+    t_rechk = 0;
     if (!ready())
         return;
     add("ATI");
@@ -516,6 +653,13 @@ static void tick(void)
         } else if (c >= 32 && c < 127 && nlen < sizeof nl - 1)
             nl[nlen++] = c;
     }
+    if (t_rechk && mst == M_IDLE && job == J_NONE && ser_frames - t_rechk > RECHK_FRAMES) {
+        t_rechk = 0;
+        add("ATI");
+        add("ATI2");
+        start_job(J_STATUS);
+        return;
+    }
     if (mst == M_SYNC) {
         c = ser_sync_tick(sreply);
         sreply = 0;
@@ -524,6 +668,8 @@ static void tick(void)
             add("ATE0");
             add("ATI");
             add("ATI2");
+            rechk = RECHK_TRIES;
+            boot_auto = 1;
             start_job(J_START);
         } else if (c == 2) {
             mst = M_IDLE;
@@ -696,6 +842,7 @@ static void key(void)
     case 'h': case 'H': if (ready()) entry_start(E_SSID); break;
     case 'w': case 'W': do_save(); break;
     case 'i': case 'I': do_status(); break;
+    case 'r': case 'R': do_reconnect(); break;
     case 'q': case 'Q': m_quit(); break;
     }
 }
@@ -718,6 +865,16 @@ static void test_end(const char *s)
 static void test_step(void)
 {
     static char m[60];
+#ifdef WIFI_BOOT
+    /* a start-up run (tools/wifi/smoke.sh boot*): the program joins by itself; report where it ended */
+    strcpy(m, wstate == WP_JOINED ? "WIFI BOOT JOINED " : "WIFI BOOT NOT JOINED ");
+    strcat(m, cur_ssid);
+    strcat(m, " ");
+    strcat(m, cur_ip);
+    LogText(m);
+    test_end("WIFI TEST DONE");
+    return;
+#endif
     if (tstep >= WIFI_STOP) {
         test_end("WIFI TEST STOPPED");
     }
@@ -743,8 +900,9 @@ static void test_step(void)
         strcpy(m, wstate == WP_JOINED ? "WIFI JOINED " : "WIFI NOT JOINED ");
         strcat(m, cur_ip);
         LogText(m);
-        LogText("WIFI STEP SAVE"); do_save(); break;
-    case 4: LogText("WIFI STEP STATUS"); do_status(); break;
+        LogText("WIFI STEP STATUS (the join saved itself)"); do_status();
+        tstep = 5;                      /* (no explicit save step any more) */
+        break;
     case 5:
         known_load();
         strcpy(m, "WIFI KNOWN ");

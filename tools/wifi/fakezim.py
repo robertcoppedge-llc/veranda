@@ -82,6 +82,17 @@ class Modem:
             time.sleep(0.02)
             self.baud = rate
             return
+        if ub == 'C':           # Zimodem's doConnectCommand: not connected, nothing typed: join the saved network
+            if self.joined or not self.ssid:
+                return self.result(False)
+            time.sleep(self.join_s)
+            for s, r, p, h in self.nets:
+                if s == self.ssid and (p is None or p == self.pw):
+                    self.joined = True
+                    self.log('RECONNECTED %r (ATC)' % s)
+                    return self.result(True)
+            self.log('RECONNECT FAILED %r (ATC)' % self.ssid)
+            return self.result(False)
         if ub == '&W':
             self.saved = {'ssid': self.ssid, 'pw': self.pw if self.joined else self.saved['pw'], 'baud': self.baud}
             self.log('SAVED ssid=%r baud=%d' % (self.ssid, self.baud))
@@ -293,6 +304,7 @@ def main():
     a.add_argument('--join', type=float, default=2.0, help='seconds a join takes')
     a.add_argument('--listen-port', type=int, default=0, help='(server mode) the host port an ATA<port> listener takes')
     a.add_argument('--joined', action='store_true', help='start joined to Pringles (as a card that saved it)')
+    a.add_argument('--saved-down', action='store_true', help='start with Pringles saved but not connected (the modem still connecting after power-on: ATC joins it)')
     o = a.parse_args()
     logf = open(o.log, 'a') if o.log else None
     srv = socket.socket()
@@ -304,6 +316,8 @@ def main():
     m = Modem(SCENARIOS[o.scenario], logf, o.scan, o.join)
     if o.joined:
         m.ssid, m.pw, m.joined = 'Pringles', 'crunchy123', True
+    if o.saved_down:
+        m.ssid, m.pw, m.joined = 'Pringles', 'crunchy123', False
     sv = Server(m, o.listen_port)
     m.log('client connected')
 

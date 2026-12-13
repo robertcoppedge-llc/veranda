@@ -6,6 +6,9 @@
 #   make CFLAGS=-DDEV_TEST [CFLAGS+=-DDEV_STOP=n]   the smoke test's build (tools/wifi/devsmoke.sh)
 #   make clean
 #
+# The C stack is 512 bytes (the template's 2 KB left no room for the subfolder code; the test build
+# reports its deepest, VDEV CSTACK, as Veranda Update's gate does).
+#
 # SDK: the Veranda SDK (what tools/mkdist.sh leaves in its work folder, or
 # "make sdk" in the checkout: build/sdk). tools/wifi/build.sh passes it.
 SDK   ?= ../../build/sdk
@@ -19,7 +22,7 @@ PY    := python3 -I -B
 all: cvt
 
 $(OUT)/app.bin: $(SRC) $(OUT)/alerticon.c app.hdr
-	$(CC65) $(CFLAGS) -C $(SDK)/cfg/app-c.cfg -m $(OUT)/app.map -o $@ $(SRC) $(OUT)/alerticon.c $(EXTRA) $(SDK)/lib/veranda.lib
+	$(CC65) $(CFLAGS) -C $(SDK)/cfg/app-c.cfg -Wl -D,__STACKSIZE__=0x0200 -m $(OUT)/app.map -o $@ $(SRC) $(OUT)/alerticon.c $(EXTRA) $(SDK)/lib/veranda.lib
 
 # the alerts' icon: icon.txt in black and white
 $(OUT)/alerticon.c: icon.txt

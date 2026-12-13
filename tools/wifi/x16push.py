@@ -3,7 +3,7 @@ r"""x16push: push a build from the laptop to Veranda Dev on the Commander X16 (o
 and optionally run it there and bring back its RESULT.TXT.
 
     x16push [host] <project-dir | files ...> [--run [FILE.PRG]] [--fetch-result] [--project NAME]
-            [--token TOKEN] [--port 6464] [--timeout 180] [--out DIR]
+            [--token TOKEN] [--port 6464] [--timeout 180] [--out DIR] [--skip-invalid]
     x16push [host] --install "Veranda Dev.cvt" [--to VERANDA/APPS/Internet]     (install .cvt files)
     x16push --find                                                               (print the X16's address)
 
@@ -24,8 +24,24 @@ PUSH only: Veranda Dev listens while it is open on the X16 (its window shows the
 the port and the token); this tool connects to it. Nothing on the X16 asks the laptop for anything.
 
 - Files go to /DEV/<project>/ on the X16's card. <project>: --project, else the folder's name (a
-  folder pushed: every file directly in it), else the first PRG's name without .PRG.
-- --run: BASIC runs the PRG (the only PRG pushed, or the one named) with Veranda kept in memory;
+  folder pushed), else the first PRG's name without .PRG.
+- A folder is pushed whole, subfolders and all, keeping the relative paths: CAVES\X.BD in the folder
+  ROCKRUN goes to /DEV/ROCKRUN/CAVES/X.BD, and Veranda Dev makes the missing folders. Names on the
+  card are 1 to 16 of A-Z a-z 0-9 - _ . (not starting with a dot), at most 3 folders deep, 47
+  characters of path: a file that does not fit (a space in a name, a name over 16 characters) stops
+  the push before anything is sent, listed one by one (--skip-invalid pushes the rest and says
+  which were left out). Empty folders are not made. --project may name a subfolder
+  (--project ROCKRUN/HISCORES: the files go to /DEV/ROCKRUN/HISCORES/); any other letter in
+  --project is refused, not dropped (it used to be: ROCKRUN/HISCORES became /DEV/ROCKRUNHISCORES).
+  Subfolders need the Veranda Dev that says "sub=1" in its greeting (the one built with this
+  feature); an older one is told so before any file goes. A PRG over 38,657 bytes is refused only
+  at the top of /DEV/<project>/ (the only place --run starts one from).
+- Every file is checked by CRC-32 as before: after the last byte Veranda Dev reads the file back from
+  the card and answers OK <crc32>. For a big file that readback takes longer than this tool's
+  patience for one answer, so Veranda Dev says WAIT <bytes> every 4 KB meanwhile (an older Dev says
+  nothing: then the wait is lengthened by the size). This was the cause of "x16push: timed out" on
+  a 114,590 byte file (see docs/wifi-phase3-notes.md).
+- --run: BASIC runs the PRG (the only PRG at the top, or the one named) with Veranda kept in memory;
   when the program ends (back to BASIC's READY), Veranda and Veranda Dev come back.
   A PRG must load at $0801 and be 38,657 bytes at most (Veranda's own limit beside the kept
   Veranda); bigger ones are refused here before anything is sent (and by the X16 too).
@@ -51,11 +67,39 @@ import zlib
 
 MAXPRG = 38657
 CHUNK = 1024
+WAITS = 30          # seconds to wait for one answer while the X16 checks a file on its card
 CFG = os.environ.get('X16PUSH_CFG') or os.path.join(os.path.expanduser('~'), '.x16push.json')
 # Espressif's address blocks (the Wi-Fi card's module): a hint printed beside a find, never a test
 ESPRESSIF = ('24:6f:28', '30:ae:a4', '7c:9e:bd', 'a4:cf:12', '84:cc:a8', '24:0a:c4', '3c:71:bf', '08:3a:f2',
              '10:52:1c', '58:bf:25', 'c8:2b:96', 'ec:94:cb', '4c:75:25', '94:b9:7e', 'e8:68:e7', 'b8:d6:1a',
              '9c:9c:1f', 'bc:dd:c2', 'cc:50:e3', 'd8:a0:1d', 'f0:08:d1', '30:c6:f7', '34:85:18', '40:f5:20')
+
+
+NAME_OK = re.compile(r'^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,15}$')    # Veranda Dev's okname: 1 to 16, no leading dot
+MAXDEPTH = 4                                                      # names in a path: 3 folders and the file
+MAXREL = 47
+
+
+def name_ok(n):
+    return bool(NAME_OK.match(n))
+
+
+def rel_ok(rel):
+    """a path below /DEV/<project>/ the X16 will take: 1 to 4 names of name_ok, no empty one, no .., not absolute"""
+    parts = rel.split('/')
+    return len(rel) <= MAXREL and len(parts) <= MAXDEPTH and all(name_ok(p) for p in parts)
+
+
+def walk(folder):
+    """[(path on the laptop, path below the project with /)] of every file under folder, top level first"""
+    found = []
+    for root, dirs, names in os.walk(folder):
+        dirs.sort()
+        for n in names:
+            full = os.path.join(root, n)
+            found.append((full, os.path.relpath(full, folder).replace(os.sep, '/')))
+    found.sort(key=lambda t: (t[1].count('/'), t[1].upper()))
+    return found
 
 
 def load_cfg():
@@ -205,29 +249,46 @@ def connect(host, port, token, quiet=False, tries=3):
     return k, dict(w.split('=', 1) for w in hello.split()[1:] if '=' in w)
 
 
-def put(k, project, path, check=True):
+def put(k, project, path, rel, check=True, sub=True):
     name = os.path.basename(path)
     data = open(path, 'rb').read()
-    if check and name.upper().endswith('.PRG'):
+    if check and '/' not in rel and name.upper().endswith('.PRG'):
         if len(data) > MAXPRG:
             raise Refused('%s is %d bytes: a PRG run beside Veranda may be %d bytes at most' % (name, len(data), MAXPRG))
         if data[:2] != b'\x01\x08':
             raise Refused('%s does not load at $0801 (BASIC could not RUN it from Veranda)' % name)
     crc = zlib.crc32(data) & 0xFFFFFFFF
     t = time.time()
-    k.ask('PUT %s %s %d %08x' % (project, name, len(data), crc))      # GO
-    for i in range(0, max(len(data), 1), CHUNK):
-        k.s.sendall(data[i:i + CHUNK])
-        if i + CHUNK < len(data):
-            r = k.line()
-            if not r.startswith('ACK'):
-                raise Refused(r)
-    r = k.line()
+    k.ask('PUT %s %s %d %08x' % (project, rel, len(data), crc))      # GO
+    sent = 0
+    phase = 'the first chunk'
+    try:
+        for i in range(0, max(len(data), 1), CHUNK):
+            k.s.sendall(data[i:i + CHUNK])
+            sent = min(i + CHUNK, len(data))
+            if i + CHUNK < len(data):
+                phase = 'the answer to %d of %d bytes' % (sent, len(data))
+                r = k.line()
+                if not r.startswith('ACK'):
+                    raise Refused(r)
+        # the X16 now reads the file back from the card and checks it: a big file takes longer than one
+        # answer's patience, so a new Dev says WAIT every 4 KB; an older one is given time by the size
+        phase = 'the card check after all %d bytes' % len(data)
+        k.s.settimeout(WAITS if sub else WAITS + len(data) / 2000.0)
+        try:
+            while True:
+                r = k.line()
+                if not r.startswith('WAIT'):
+                    break
+        finally:
+            k.s.settimeout(20)
+    except socket.timeout:
+        raise ConnectionError('timed out waiting for the X16 (%s of %s; %.0f s since the PUT)' % (phase, rel, time.time() - t))
     if r != 'OK %08x' % crc:
         raise Refused(r)
     dt = time.time() - t
     print('x16push: %s -> /DEV/%s/%s, %d bytes, CRC-32 %08x checked on the card (%.1f s, %.0f B/s)'
-          % (name, project, name, len(data), crc, dt, len(data) / dt if dt else 0))
+          % (name if '/' not in rel else rel, project, rel, len(data), crc, dt, len(data) / dt if dt else 0))
 
 
 def install(k, path, to, bad_crc=False):
@@ -305,6 +366,7 @@ def main(argv=None):
     a.add_argument('--out', default='x16-results')
     a.add_argument('--find', action='store_true', help="print the X16's address and stop")
     a.add_argument('--subnet', help="the /24 to probe, as 192.168.4 (default: the laptop's own)")
+    a.add_argument('--skip-invalid', action='store_true', help='push the files whose names the X16 takes and list the rest (default: refuse all)')
     a.add_argument('--install', action='store_true', help='the files are .cvt programs to install on the X16')
     a.add_argument('--to', default='VERANDA/APPS/Internet', help='(--install) the folder on the card')
     a.add_argument('--no-size-check', action='store_true', help=argparse.SUPPRESS)  # (tests: let the X16 refuse)
@@ -334,17 +396,43 @@ def main(argv=None):
     if not args:
         print('x16push: nothing to push', file=sys.stderr)
         return 1
-    files = []
     project = o.project
+    prefix = ''
+    if project:                 # NAME or NAME/SUB/FOLDERS: the first name is the project; no letter is dropped
+        parts = project.replace('\\', '/').strip('/').split('/')
+        if not all(name_ok(n) for n in parts) or len(parts) > MAXDEPTH - 1:
+            print('x16push: --project %r: names of 1 to 16 of A-Z a-z 0-9 - _ . (not starting with a dot), at most a project and 2 folders; nothing was sent' % project, file=sys.stderr)
+            return 2
+        project, prefix = parts[0], '/'.join(parts[1:])
+    files = []                  # (the file on the laptop, its path below /DEV/<project>/)
+    folder = None
     for f in args:
         if os.path.isdir(f):
-            files += sorted(os.path.join(f, n) for n in os.listdir(f) if os.path.isfile(os.path.join(f, n)))
-            project = project or os.path.basename(os.path.abspath(f))
+            folder = folder or os.path.basename(os.path.abspath(f))
+            files += [(full, (prefix + '/' if prefix else '') + rel) for full, rel in walk(f)]
         else:
-            files.append(f)
-    prgs = [f for f in files if f.upper().endswith('.PRG')]
-    project = project or (os.path.splitext(os.path.basename(prgs[0] if prgs else files[0]))[0])
-    project = ''.join(ch for ch in project if ch.isalnum() or ch in '-_.')[:16] or 'PROJECT'
+            files.append((f, (prefix + '/' if prefix else '') + os.path.basename(f)))
+    if not files:
+        print('x16push: no files to push', file=sys.stderr)
+        return 1
+    prgs = [f for f, rel in files if '/' not in rel and f.upper().endswith('.PRG')]
+    if not project:
+        project = folder or os.path.splitext(os.path.basename(prgs[0] if prgs else files[0][0]))[0]
+        clean = ''.join(ch for ch in project if ch.isalnum() or ch in '-_.')[:16].lstrip('.') or 'PROJECT'
+        if clean != project:
+            print('x16push: the project name %r is %r on the X16 (use --project to choose)' % (project, clean))
+        project = clean
+    if not o.install:
+        bad = [(f, rel) for f, rel in files if not rel_ok(rel)]
+        if bad:
+            for f, rel in bad:
+                print('x16push: the X16 would not take %s (names 1 to 16 of A-Z a-z 0-9 - _ . and not starting with a dot, at most 3 folders, 47 characters)' % rel, file=sys.stderr)
+            if not o.skip_invalid:
+                print('x16push: %d of %d files have such names: nothing was sent (--skip-invalid pushes the rest)' % (len(bad), len(files)), file=sys.stderr)
+                return 2
+            files = [t for t in files if t not in bad]
+            if not files:
+                return 2
     token = o.token or os.environ.get('X16PUSH_TOKEN') or cfg.get('token')
     if not token:
         print('x16push: give the token Veranda Dev shows (--token XXXXXX); it is kept for next time', file=sys.stderr)
@@ -353,21 +441,29 @@ def main(argv=None):
     if o.run and not o.install:
         runf = os.path.basename(o.run if isinstance(o.run, str) else (prgs[0] if len(prgs) == 1 else ''))
         if not runf:
-            print('x16push: --run needs the PRG to run (several or none pushed)', file=sys.stderr)
+            print('x16push: --run needs the PRG to run (several or none at the top of the project)', file=sys.stderr)
             return 1
     try:
-        k, _ = connect(host, o.port, token)
+        k, hello = connect(host, o.port, token)
+        sub = hello.get('sub') == '1'
+        if not o.install and not sub and any('/' in rel for f, rel in files):
+            k.close()
+            print('x16push: this Veranda Dev cannot take subfolders yet (its greeting has no sub=1): install the new one with Veranda Update, or push the files without folders; nothing was sent', file=sys.stderr)
+            return 2
         if o.token and cfg.get('token') != o.token:     # (kept once the X16 has taken it)
             cfg['token'] = o.token
             save_cfg(cfg)
         try:
             if o.install:
-                for f in files:
+                for f, _rel in files:
                     install(k, f, o.to, bad_crc=o.bad_crc)
                 k.send('BYE')
             else:
-                for f in files:
-                    put(k, project, f, check=not o.no_size_check)
+                t0 = time.time()
+                for f, rel in files:
+                    put(k, project, f, rel, check=not o.no_size_check, sub=sub)
+                folders = {rel.rsplit('/', 1)[0] for f, rel in files if '/' in rel}
+                print('x16push: %d files (%d in %d folders) pushed to /DEV/%s/ in %.0f s' % (len(files), sum(1 for f, rel in files if '/' in rel), len(folders), project, time.time() - t0))
                 if runf:
                     k.ask('RUN %s %s' % (project, runf))
                     print('x16push: running /DEV/%s/%s on the X16' % (project, runf))

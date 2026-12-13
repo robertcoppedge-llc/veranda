@@ -6,12 +6,20 @@
 
    The protocol (docs/wifi-phase3-notes.md), lines ending in LF, after the
    laptop's connection is taken (only from the paired laptop's address):
-     X16:    VDEV1 last=<project> result=<0|1>
+     X16:    VDEV1 last=<project> result=<0|1> sub=1
      laptop: AUTH <token>                    -> OK | ERR (hung up)
-             PUT <project> <file> <size> <crc32 hex>
+             PUT <project> <path> <size> <crc32 hex>
                                              -> GO | ERR <why>; then the bytes in
                                                 chunks of 1024, each -> ACK <bytes so far>;
-                                                at the end -> OK <crc32> | ERR crc
+                                                at the end the file is read back from the card and
+                                                its CRC-32 checked, which takes a while for a big
+                                                file: WAIT <bytes read so far> every 4 KB meanwhile,
+                                                then OK <crc32> | ERR crc.
+                                                <path> is a file name, or (V2, "sub=1" in the hello)
+                                                folders and a name: CAVES/X.BD (at most 3 folders; each
+                                                name 1 to 16 of A-Z a-z 0-9 - _ . and not starting
+                                                with a dot; no "..", no leading "/", no "\"); the
+                                                folders are made under /DEV/<project>/ as needed
              INSTALL <size> <crc32> <path>   -> GO | ERR <why>; the bytes as PUT; the path is
                                                 VERANDA/<folders>/<name>.cvt with %20 for each space;
                                                 the file is written under a temporary name in its folder,
@@ -55,6 +63,7 @@
 #define MAXFILE  0x80000UL              /* any other file: 512 KB */
 #define CHUNK    1024
 #define XON      0x11
+#define CSTK ((unsigned char *)0x8600)      /* (the test build: the C stack's deepest) */
 extern const unsigned char vr_icon[128];
 
 /*---------------------------------------------------------------- settings */
@@ -174,7 +183,7 @@ static void draw_head(void)
     strcat(l, "      Push only. Polling the laptop: ");
     strcat(l, poll ? "on (not built yet)" : "off");
     text(l, left + 12, top + 46);
-    text("Builds go to /DEV/<project>/. A PRG must load at $0801, 38,657 bytes at most.", left + 12, top + 60);
+    text("Builds go to /DEV/<project>/ (folders kept). A PRG must load at $0801, 38,657 bytes at most.", left + 12, top + 60);
     UseSystemFont();
 }
 
@@ -363,6 +372,7 @@ static unsigned int lnum(const char *s)
 }
 
 static void proto_byte(unsigned char c);
+static void put_bytes(void);
 
 static void header(void)
 {
@@ -404,8 +414,7 @@ static void packet(void)
     }
     if (!session || pid != cid)
         return;
-    for (i = 0; i < plen; ++i)
-        proto_byte(stage[i]);
+    put_bytes();
 }
 
 static void line_in(void)
@@ -529,6 +538,9 @@ static unsigned char fh;                /* the file being received */
 static unsigned long fsize, fgot, fcrc, fwant;
 static unsigned int chunk;
 static char proj[17], fname[17];
+static unsigned char vh;                /* the file read back from the card (verifying), 0 none */
+static unsigned long vc, vgot, vnext;   /* its running CRC-32, bytes read, next WAIT */
+static char fpath[48], *fleaf;          /* PUT's path cut into its names (each ends in 0); the file's name */
 
 static unsigned char okname(const char *s)
 {
@@ -563,6 +575,45 @@ static unsigned char cd_proj(const char *p, unsigned char make)
     return 0;
 }
 
+static unsigned char cd_seg(const char *p, unsigned char make)
+{
+    if (ChDir((void *)p) && (!make || MkDir((void *)p) || ChDir((void *)p)))
+        return 1;
+    return 0;
+}
+
+/* PUT's path: 1 to 4 names (CAVES/X.BD), each okname's; fpath holds them cut, fleaf the last (the file).
+   Nothing absolute or upward: the first name cannot be empty, a name cannot be ".." or start with a dot,
+   and "/" is the only separator ("\" and ":" are not name letters). 1: refused */
+static unsigned char rel_path(const char *s)
+{
+    char *p, *e;
+    unsigned char depth = 0;
+    if (strlen(s) > sizeof fpath - 1)
+        return 1;
+    strcpy(fpath, s);
+    for (p = fpath;; p = e + 1) {
+        e = strchr(p, '/');
+        if (e)
+            *e = 0;
+        if (!okname(p) || ++depth > 4)
+            return 1;
+        if (!e) {
+            fleaf = p;
+            return 0;
+        }
+    }
+}
+
+static unsigned char cd_dirs(unsigned char make)    /* from /DEV/<project>: the path's folders */
+{
+    char *p;
+    for (p = fpath; p != fleaf; p += strlen(p) + 1)
+        if (cd_seg(p, make))
+            return 1;
+    return 0;
+}
+
 static unsigned char result_there(const char *p)
 {
     unsigned char h;
@@ -582,6 +633,7 @@ static void hello(void)
     strcat(b, last[0] ? last : "-");
     strcat(b, " result=");
     strcat(b, result_there(last) ? "1" : "0");
+    strcat(b, " sub=1");                /* (subfolders in PUT: the laptop looks for this) */
     out(b);
 }
 
@@ -602,14 +654,25 @@ static void session_start(void)
 
 static void session_end(void)
 {
-    if (fh) {
-        FClose(fh);
-        fh = 0;
+    if (fh || vh) {
+        FClose(fh ? fh : vh);
+        fh = vh = 0;
         FDelete(fname);
     }
     session = 0;
     inst = 0;
     event("The connection ended.");
+#ifdef DEV_TEST
+    {
+        static char t[24];
+        unsigned int d;
+        for (d = 0; CSTK[d] == 0xA5; ++d)
+            ;
+        strcpy(t, "VDEV CSTACK ");
+        utoa(0x1C0 - d, t + 12, 10);
+        LogText(t);
+    }
+#endif
 #ifdef DEV_TEST
     if (result_sent)
         { LogText("VDEV TEST DONE"); asm("jmp $FFFF"); }
@@ -640,7 +703,7 @@ static unsigned long hexval(const char *s)
 
 static void err(const char *s)
 {
-    static char b[80];
+    static char b[110];
     strcpy(b, "ERR ");
     strcat(b, s);
     out(b);
@@ -651,12 +714,12 @@ static void c_put(char *p)
 {
     char *a = word(&p), *b = word(&p), *s = word(&p), *c = word(&p);
     static char m[80];
-    if (!okname(a) || !okname(b) || !*s || strlen(c) != 8) {
-        err("PUT <project> <file> <size> <crc32>: names of 1 to 16 letters, digits, - _ .");
+    if (!okname(a) || !*s || strlen(c) != 8 || rel_path(b)) {
+        err("PUT <project> <path> <size> <crc32>: names of 1-16 of A-Z a-z 0-9 - _ . ; up to 3 folders (A/B/F.X)");
         return;
     }
     fwant = atol(s);
-    if (is_prg(b) && fwant > MAXPRG) {
+    if (is_prg(fleaf) && fleaf == fpath && fwant > MAXPRG) {
         err("too big: a PRG run beside Veranda may be 38657 bytes at most");
         return;
     }
@@ -668,8 +731,12 @@ static void c_put(char *p)
         err("/DEV/<project> could not be made");
         return;
     }
+    if (cd_dirs(1)) {
+        err("a folder under /DEV/<project> could not be made");
+        return;
+    }
     strcpy(proj, a);
-    strcpy(fname, b);
+    strcpy(fname, fleaf);
     fh = FOpen(fname, 'w');
     if (fh < 2) {
         fh = 0;
@@ -683,7 +750,7 @@ static void c_put(char *p)
     strcpy(m, "Receiving /DEV/");
     strcat(m, a);
     strcat(m, "/");
-    strcat(m, b);
+    strncat(m, b, 40);
     event(m);
     out("GO");
     if (!fwant)
@@ -796,21 +863,14 @@ static void c_install(char *p)
     out("GO");
 }
 
-static void put_end(void)
+/* the file is whole: it is read back from the card a few hundred bytes at a time from tick (the modem keeps
+   being served, and the laptop gets a WAIT every 4 KB: a big file's readback takes longer than the laptop's
+   few seconds of patience) and checked; then it is answered (INSTALL: and takes its name) */
+static void verify_end(unsigned char readok)
 {
     static char b[40];
-    unsigned long c = 0xFFFFFFFFUL;
-    unsigned int n;
-    FClose(fh);
-    fh = FOpen(fname, 'r');             /* the card's bytes, read back */
-    if (fh >= 2) {
-        while ((n = FRead(fh, stage, 256)) != 0 && n <= 256)
-            c = crc32_add(c, stage, n);
-        FClose(fh);
-    }
-    fh = 0;
-    c ^= 0xFFFFFFFFUL;
-    if (c != fcrc) {
+    unsigned long c = vc ^ 0xFFFFFFFFUL;
+    if (!readok || c != fcrc) {
         FDelete(fname);
         inst = 0;
         err("crc: the file on the card is not what was sent (deleted)");
@@ -837,6 +897,100 @@ static void put_end(void)
     strcpy(b, "Received, CRC-32 ");
     hex32(c, b + 17);
     event(b);
+}
+
+static void verify_slice(void)
+{
+    static char b[20];
+    unsigned int n;
+    unsigned char k;
+    for (k = 0; k < 4; ++k) {
+        n = FRead(vh, stage, 256);
+        if (n == 0) {
+            FClose(vh);
+            vh = 0;
+            verify_end(1);
+            return;
+        }
+        if (n > 256) {                  /* (a read error) */
+            FClose(vh);
+            vh = 0;
+            verify_end(0);
+            return;
+        }
+        vc = crc32_add(vc, stage, n);
+        vgot += n;
+    }
+    if (vgot >= vnext) {
+        vnext = vgot + 4096;
+        strcpy(b, "WAIT ");
+        ultoa(vgot, b + 5, 10);
+        out(b);
+    }
+}
+
+static void put_end(void)
+{
+    FClose(fh);
+    fh = FOpen(fname, 'r');             /* the card's bytes, read back */
+    vc = 0xFFFFFFFFUL;
+    vgot = 0;
+    vnext = 4096;
+    if (fh >= 2) {
+        vh = fh;
+        fh = 0;
+    } else {
+        fh = 0;
+        verify_end(0);
+    }
+}
+
+static void write_fail(void)            /* the card did not take the bytes (full?): the rest of the file is dropped */
+{
+    FClose(fh);
+    fh = 0;
+    FDelete(fname);
+    inst = 0;
+    err("the card could not take the file (full?): deleted");
+    hang_after = 1;
+}
+
+/* the bytes of a packet (stage, plen): a file's go to the card in one write each (up to the chunk's end), and
+   a chunk's end is answered with ACK; the rest is the laptop's lines */
+static void put_bytes(void)
+{
+    static char b[20];
+    unsigned int i = 0, n;
+    unsigned long left;
+    while (i < plen) {
+        if (hang_after)
+            return;
+        if (!fh || !fwant) {
+            proto_byte(stage[i++]);
+            continue;
+        }
+        left = fwant - fgot;
+        n = plen - i;
+        if ((unsigned long)n > left)
+            n = (unsigned int)left;
+        if (n > CHUNK - chunk)
+            n = CHUNK - chunk;
+        if (FWrite(fh, stage + i, n)) {
+            write_fail();
+            return;
+        }
+        i += n;
+        fgot += n;
+        chunk += n;
+        if (fgot == fwant)
+            put_end();
+        else if (chunk == CHUNK) {
+            chunk = 0;
+            strcpy(b, "ACK ");
+            ultoa(fgot, b + 4, 10);
+            out(b);
+        }
+    }
 }
 
 static void c_run(char *p)
@@ -957,6 +1111,8 @@ static void proto_line(void)
 static void proto_byte(unsigned char c)
 {
     static char b[20];
+    if (vh)
+        return;                         /* (verifying: the laptop is waiting, nothing is due) */
     if (fh) {
         if (fwant) {
             FWrite(fh, &c, 1);          /* (the bytes come a packet at a time: see feed) */
@@ -1059,6 +1215,8 @@ static void tick(void)
         return;
     }
     step();
+    if (vh && !pst && session)
+        verify_slice();
     if (!qn && !op && ip[0] && nlog && !strncmp(logl[0], "LISTENING", 9)) {
         strcpy(logl[0], "Listening (address shown above).");
         draw_head();
@@ -1249,6 +1407,11 @@ static void key(void)
 
 int main(void)
 {
+#ifdef DEV_TEST
+    unsigned int i;
+    for (i = 0; i < 0x1C0; ++i)         /* the C stack's deepest (512 bytes below $8800, as Veranda Update's gate) */
+        CSTK[i] = 0xA5;
+#endif
     vr_alert_icon = vr_icon;
     theme_load();
     theme_palette();

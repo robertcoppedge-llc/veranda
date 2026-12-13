@@ -125,6 +125,9 @@ void up_test_tick(void)
     if (!strcmp(w, "check")) {
         job_check();
         wait_ = 1;
+    } else if (!strcmp(w, "find")) {
+        fnd_pc();               /* (branch wifi) Settings > Find PC */
+        wait_ = 1;
     } else if (!strcmp(w, "update")) {
         job_update();
         wait_ = 1;

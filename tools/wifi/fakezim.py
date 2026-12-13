@@ -178,6 +178,7 @@ class Server:
         self.current = 0
         self.next_id = 1
         self.att = 0
+        self.dial = {}                  # (host, port) the modem may dial -> (host, port) on this machine
 
     def socks(self):
         return list(self.listeners.values()) + [k['sock'] for k in self.conns.values() if not k['closed']]
@@ -267,6 +268,30 @@ class Server:
                 self.m.line('LISTENING %d *:%d' % (i, port))
             self.m.result(True)
             return 1
+        if b.startswith('C') and '"' in line:      # ATC"host:port": a connection the X16 opens (Find PC, Check)
+            arg = line[line.index('"') + 1:].rstrip('"')
+            host, _, ps = arg.rpartition(':')
+            try:
+                port = int(ps)
+            except ValueError:
+                port = 0
+            tgt = self.dial.get((host, port))
+            if not tgt:
+                self.m.log('DIAL %s:%d refused' % (host, port))
+                self.m.line('NO ANSWER')
+                return 1
+            try:
+                s = socket.create_connection(tgt, timeout=3)
+            except OSError:
+                self.m.line('NO ANSWER')
+                return 1
+            i = self.next_id
+            self.next_id += 1
+            self.conns[i] = {'sock': s, 'buf': bytearray(), 'closed': False, 'host': host, 'port': port}
+            self.current = i
+            self.m.log('DIAL %d %s:%d -> %s:%d' % (i, host, port, tgt[0], tgt[1]))
+            self.m.line('CONNECT %d' % i)
+            return 1
         if b.startswith('C') and num.isdigit():
             ok = int(num) in self.conns
             if ok:
@@ -304,6 +329,7 @@ def main():
     a.add_argument('--join', type=float, default=2.0, help='seconds a join takes')
     a.add_argument('--listen-port', type=int, default=0, help='(server mode) the host port an ATA<port> listener takes')
     a.add_argument('--joined', action='store_true', help='start joined to Pringles (as a card that saved it)')
+    a.add_argument('--dial', action='append', default=[], help='HOST:PORT=HPORT: let the X16 dial HOST:PORT, connected to 127.0.0.1:HPORT here')
     a.add_argument('--saved-down', action='store_true', help='start with Pringles saved but not connected (the modem still connecting after power-on: ATC joins it)')
     o = a.parse_args()
     logf = open(o.log, 'a') if o.log else None
@@ -319,6 +345,10 @@ def main():
     if o.saved_down:
         m.ssid, m.pw, m.joined = 'Pringles', 'crunchy123', False
     sv = Server(m, o.listen_port)
+    for d in o.dial:
+        a1, _, a2 = d.partition('=')
+        h, _, p = a1.rpartition(':')
+        sv.dial[(h, int(p))] = ('127.0.0.1', int(a2))
     m.log('client connected')
 
     def send():
@@ -346,6 +376,8 @@ def main():
                 ch = bytes([b])
                 if m.echo:
                     m.out += ch
+                    if b in (13, 10):     # Zimodem echoes the end of a line as its EOLN, CR LF (echoEOLN): vrnet ends a line at LF only
+                        m.out += b'\n' if b == 13 else b'\r'
                 if b in (13, 10):
                     line = buf.decode('latin-1').strip()
                     buf = b''

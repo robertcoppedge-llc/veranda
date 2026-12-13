@@ -98,7 +98,9 @@ const char *__fastcall__ man_load_o(const char *dir, const char *name);
 void man_installed_o(void);
 
 /*---------------------------------------------------------------- the jobs (job.c) */
-enum { J_NONE, J_MAN, J_SCAN, J_DL };
+enum { J_NONE, J_MAN, J_SCAN, J_DL, J_FIND };
+extern unsigned char fnd;
+void fnd_pc(void);             /* (branch wifi) Settings > Find PC */
 extern unsigned char job;
 extern unsigned char checked;   /* a manifest is loaded and the card compared */
 extern unsigned char nchanged, nnew, nready, nsys, nskip;

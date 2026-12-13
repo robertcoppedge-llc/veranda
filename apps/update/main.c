@@ -274,7 +274,7 @@ void net_restart(void)
 }
 
 /*---------------------------------------------------------------- menus */
-static void m_about(void), m_quit(void), m_check(void), m_update(void), m_undo(void), m_dict(void), m_source(void);
+static void m_about(void), m_quit(void), m_check(void), m_update(void), m_undo(void), m_dict(void), m_source(void), m_find(void);
 
 struct item { const char *text; unsigned char type; void *p; };
 struct menu1 { unsigned char top, bottom; unsigned int left, right; unsigned char flags; struct item i[1]; };
@@ -289,8 +289,9 @@ static struct menu4 mupd = { 14, 14 + 4 * IH, 0, 0, VERTICAL | 4, {
     { "Check\tC", MENU_ACTION, m_check }, { "Update\tU", MENU_ACTION, m_update },
     { "\x1f" "Undo last update", MENU_ACTION, m_undo },
     { "\x1f" "Dictionaries for Write\tD", MENU_ACTION, m_dict } } };
-static struct menu1 mset = { 14, 14 + IH, 0, 0, VERTICAL | 1, {
-    { "Source...", MENU_ACTION, m_source } } };
+static struct menu2 mset = { 14, 14 + 2 * IH, 0, 0, VERTICAL | 2, {
+    { "Source...", MENU_ACTION, m_source },
+    { "Find PC", MENU_ACTION, m_find } } };
 static struct menu3 mbar = { 0, 14, 0, 0, HORIZONTAL | UN_CONSTRAINED | 3, {
     { "Veranda Update", SUB_MENU, &mapp }, { "Update", SUB_MENU, &mupd }, { "Settings", SUB_MENU, &mset } } };
 static const char *const barnames[3] = { "Veranda Update", "Update", "Settings" };
@@ -338,6 +339,7 @@ static void m_update(void) { GotoFirstMenu(); job_update(); }
 static void m_undo(void) { GotoFirstMenu(); job_undo(); }
 static void m_dict(void) { GotoFirstMenu(); job_dict(); }
 static void m_source(void) { GotoFirstMenu(); ui_source(); }
+static void m_find(void) { GotoFirstMenu(); fnd_pc(); }    /* (branch wifi) */
 
 static const struct btn tools[] = {
     { 1, 9, "Check" }, { 11, 10, "Update" }, { 22, 19, "Undo last update" }, { 42, 12, "Source..." },
@@ -375,8 +377,44 @@ static void key(void)
         up_quit();                      /* Ctrl Q (KEY_DOWN is 17 too) */
 }
 
+#ifdef UP_SMOKE
+/* (branch wifi) the smoke test (tools/wifi/findsmoke.sh): SMOKE.CMD in the top folder, "check" or
+   "find", run once; when the job is over, the screen dumped (jmp $FFFF) */
+static unsigned char smk_state;
+static void smoke_tick(void)
+{
+    unsigned char h, n;
+    char b[12];
+    if (smk_state == 0) {
+        smk_state = 1;
+        if (ChDir("/"))
+            return;
+        h = FOpen("SMOKE.CMD", 'r');
+        if (h < 2)
+            return;
+        n = FRead(h, b, sizeof b - 1);
+        FClose(h);
+        b[n] = 0;
+        if (!memcmp(b, "find", 4))
+            fnd_pc();
+        else
+            job_check();
+        smk_state = 2;
+        return;
+    }
+    if (smk_state == 2 && !job) {
+        smk_state = 3;
+        LogText("UP SMOKE DONE");
+        asm("jmp $FFFF");
+    }
+}
+#endif
+
 static void tick(void)
 {
+#ifdef UP_SMOKE
+    smoke_tick();
+#endif
     job_tick();
 #ifdef UP_TEST
     up_test_tick();

@@ -71,6 +71,7 @@
 #include <veranda.h>
 #include <string.h>
 #include "up.h"
+#include <stdlib.h>
 #include <vrser.h>
 
 #pragma code-name ("OVERLAY1")
@@ -214,6 +215,190 @@ static void __fastcall__ url_of(const char *file, unsigned char latest)
     strcat(hurl, file);
 }
 
+
+static void check_start(void);
+#pragma code-name (push, "CODE")
+#pragma rodata-name (push, "RODATA")
+#pragma bss-name (push, "BSS")
+/*---------------------------------------------------------------- Find PC (branch wifi, AI-assisted) */
+/* The laptop's address cannot be reserved, so with the source "a PC on my
+   network" a Check first asks the PC address kept in UPDATE.CFG for its list.
+   When that does not answer, and always for Settings > Find PC, the X16 tries
+   the other addresses of the same /24, one TCP connection each to the port
+   (8644 unless the kept address names another), and takes the first that
+   answers the list (HTTP 200). One pass, on the click only: no polling, no
+   second pass. Zimodem's command mode has TCP connections only (no UDP, so no
+   broadcast); this is the one-shot stand-in. The kept address stays the
+   fallback: when nothing answers, Check goes on with it as before.
+   fnd: 0 none, 1 trying the kept address, 2 scanning, 3 found (the list is
+   already in NEW.LST: Check uses it), 4 nothing found */
+unsigned char fnd, fnd_after;
+static unsigned char fhost, ffirst, fkeptfailed;
+static unsigned int fport;
+static char fsub[16], fkept[40];
+
+static unsigned char pc_parts(void)
+{
+    char *c = strrchr(C.pc, ':');
+    unsigned char n, dots = 0, i;
+    fport = 8644;
+    if (c && c[1])
+        fport = atoi(c + 1);
+    n = c ? (unsigned char)(c - C.pc) : (unsigned char)strlen(C.pc);
+    if (n == 0 || n > 15)
+        return 0;
+    for (i = 0; i < n; ++i) {
+        if (C.pc[i] == '.')
+            ++dots;
+        else if (C.pc[i] < '0' || C.pc[i] > '9')
+            return 0;
+    }
+    if (dots != 3)
+        return 0;
+    memcpy(fsub, C.pc, n);
+    fsub[n] = 0;
+    c = strrchr(fsub, '.');
+    ffirst = atoi(c + 1);
+    *c = 0;
+    return 1;
+}
+
+static void fnd_url(const char *hp)
+{
+    strcpy(hurl, "http://");
+    strcat(hurl, hp);
+    strcat(hurl, "/UPDATE.LST");
+    hsink = sink_file;
+    hrange = hkeep = 0;
+    http_get();
+}
+
+static void fnd_next(void)
+{
+    static char hp[24], m[60];
+    if (fhost == ffirst && fkeptfailed)
+        ++fhost;
+    if (fhost > 254) {
+        fnd = 4;
+        job = J_NONE;
+        del(K(SYS_UPD "NEW.LST"));
+        if (fnd_after) {
+            fnd_after = 0;
+            check_start();              /* (the kept address again, with its own message) */
+        } else
+            say("No PC with the update package answered on the network. Source... sets its address.");
+        return;
+    }
+    strcpy(hp, fsub);
+    strcat(hp, ".");
+    utoa(fhost, hp + strlen(hp), 10);
+    strcat(hp, ":");
+    utoa(fport, hp + strlen(hp), 10);
+    strcpy(m, "Find PC: trying ");
+    strcat(m, hp);
+    say(m);
+    fnd_url(hp);
+    ++fhost;
+}
+
+static void fnd_begin(unsigned char then_check)
+{
+    if (job || !tbank || pend_ask())
+        return;
+    fnd_after = then_check;
+    fkeptfailed = 0;
+    strcpy(fkept, C.pc);
+    mkdirs(K(SYS_UPD));
+    ChDir(K(UPD_DIR));
+    fh = FOpen(K("NEW.LST"), 'w');
+    if (!h_ok(fh)) {
+        fh = 0;
+        job_stop(nowrite);
+        return;
+    }
+    job = J_FIND;
+    if (then_check && C.pc[0]) {
+        fnd = 1;
+        say("Asking the PC for the list of files ...");
+        fnd_url(C.pc);
+        return;
+    }
+    fnd = 2;
+    if (!pc_parts()) {
+        strcpy(fsub, "192.168.4");
+        ffirst = 0;
+        if (C.pc[0]) {
+            char *c = strrchr(C.pc, ':');
+            if (c && c[1])
+                fport = atoi(c + 1);
+        }
+    }
+    fhost = 1;
+    fnd_next();
+}
+
+static void fnd_step(void)
+{
+    unsigned char r = http_poll();
+    static char m[60];
+    if (r == H_RUN)
+        return;
+    if (close_fh() && r == H_OK)
+        r = H_ELOCAL;
+    if (r == H_OK && hstatus == 200) {
+        if (fnd == 2) {                /* the address that answered, kept */
+            strcpy(C.pc, fsub);
+            strcat(C.pc, ".");
+            utoa(fhost - 1, C.pc + strlen(C.pc), 10);
+            strcat(C.pc, ":");
+            utoa(fport, C.pc + strlen(C.pc), 10);
+            cfg_save();
+        }
+        fnd = 3;
+        job = J_NONE;
+        strcpy(m, "The PC is at ");
+        strcat(m, C.pc);
+        strcat(m, ".");
+        UPLOG("UP FIND ", C.pc);
+        if (fnd_after) {
+            fnd_after = 0;
+            check_start();
+        } else
+            say(m);
+        ui_all();
+        return;
+    }
+    del(K(SYS_UPD "NEW.LST"));
+    if (fnd == 1) {                    /* the kept address did not answer: one pass over the /24 */
+        fnd = 2;
+        fkeptfailed = 1;
+        if (!pc_parts()) {
+            strcpy(fsub, "192.168.4");
+            ffirst = 0;
+        }
+        fhost = 1;
+        mkdirs(K(SYS_UPD));
+    }
+    ChDir(K(UPD_DIR));
+    fh = FOpen(K("NEW.LST"), 'w');
+    if (!h_ok(fh)) {
+        fh = 0;
+        fnd = 4;
+        job_stop(nowrite);
+        return;
+    }
+    fnd_next();
+}
+
+void fnd_pc(void)
+{
+    fnd = 0;
+    fnd_begin(0);
+}
+
+#pragma bss-name (pop)
+#pragma rodata-name (pop)
+#pragma code-name (pop)
 /*---------------------------------------------------------------- Check */
 static void man_start(void)
 {
@@ -236,6 +421,11 @@ static void man_start(void)
 
 static void check_start(void)
 {
+    if (C.src == SRC_PC && !xmode && fnd != 3 && fnd != 4) {
+        fnd_begin(1);                  /* (branch wifi) fnd the PC first */
+        return;
+    }
+    fnd = 0;
     checked = 0;
     nchanged = nnew = nready = nsys = nskip = 0;
     tchanged = 0;
@@ -643,6 +833,9 @@ void job_tick(void)
         if (r != H_RUN)
             man_done(r);
         break;
+    case J_FIND:
+        fnd_step();
+        break;
     case J_SCAN:
         scan_step();
         break;
@@ -654,6 +847,8 @@ void job_tick(void)
 
 void __fastcall__ job_stop(const char *why)
 {
+    fnd = 0;
+    fnd_after = 0;
     http_cancel();
     close_fh();
     if (job == J_DL)

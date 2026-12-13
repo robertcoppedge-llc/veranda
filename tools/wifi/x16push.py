@@ -320,7 +320,17 @@ def install(k, path, to, bad_crc=False):
             r = k.line()
             if not r.startswith('ACK'):
                 raise Refused(r)
-    r = k.line()
+    # the card check of a big .cvt says WAIT <bytes> every 4 KB meanwhile (as PUT): skip them
+    k.s.settimeout(WAITS + len(data) / 2000.0)
+    try:
+        while True:
+            r = k.line()
+            if not r.startswith('WAIT'):
+                break
+    except socket.timeout:
+        raise ConnectionError('timed out waiting for the X16 to check the installed file on its card (%s)' % name)
+    finally:
+        k.s.settimeout(20)
     if r != 'OK %08x installed' % crc:
         raise Refused(r)
     print('x16push: installed %s on the X16 (%d bytes, CRC-32 %08x checked on the card; the old file stayed until it verified; %.1f s)'

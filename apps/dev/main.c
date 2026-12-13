@@ -31,6 +31,15 @@
                                                 hangs up and BASIC runs it (Veranda kept)
              GET [<project>]                 -> DATA <size> <crc32> + the bytes of
                                                 /DEV/<project>/RESULT.TXT | NONE
+             LIST <path>                     -> (pull=1 in the hello) D - <name> | F <size> <name> for each entry of a
+                                                folder (the rest of the line is the path: any absolute path
+                                                on the card, "/" the root), then END | ERR <why>
+             FETCH <path>                    -> (pull=1) WAIT <bytes> meanwhile, DATA <size> <crc32> and exactly
+                                                <size> bytes | ERR <why> (docs/wifi-list-fetch.md; PUT stays
+                                                inside /DEV/<project>/)
+             DEL <path>                      -> (del=1 in the hello) OK | ERR <why>: deletes a file
+             RMDIR <path>                    -> (del=1) OK | ERR <why>: removes an empty folder. Both: the path
+                                                as LIST's: anywhere on the card, but never "/" or /DEV itself (del_ok)
              STAT                            -> OK ip=.. last=.. result=..
              BYE                             -> OK bye, hung up
    Files go to /DEV/<project>/. A PRG must load at $0801 and be 38,657
@@ -58,6 +67,13 @@
 #include <vrsave.h>
 
 #define APP_NAME "Veranda Dev"
+#ifndef RAMBANK
+#define RAMBANK (*(volatile unsigned char *)0)
+#endif
+static unsigned int tb;                 /* the frame of the last packet bytes (a packet coming, a session's last data) */
+static unsigned int savblank;           /* the screen saver's delay, kept while a laptop is connected (it is 0 then) */
+static unsigned char blanked;
+static unsigned char obank;             /* the RAM bank of overlay 1 (app.hdr: overlays = banked) */
 #define APP_PATH "/VERANDA/APPS/Internet/Veranda Dev"
 #define MAXPRG   38657UL                /* $0801 to $9EFF with the 2-byte address (shell/prg.c) */
 #define MAXFILE  0x80000UL              /* any other file: 512 KB */
@@ -302,6 +318,7 @@ static unsigned int cid, pend_cid;      /* the session's channel; the one being 
 static char peer[16];
 static unsigned char inst;
 static unsigned char session, authed, hang_after, run_after, result_sent;
+static unsigned char vh, gh, lst;       /* the file read back from the card (verifying); FETCH: the file being read; LIST: a listing is open */
 static unsigned char txbuf[1900];
 static unsigned int txh, txt, sendn;
 
@@ -396,8 +413,10 @@ static void header(void)
     pwant = v[1];
     pcrc = (unsigned char)v[2];
     plen = 0;
-    if (pwant && pwant <= 256)
+    if (pwant && pwant <= 256) {
         pst = 1;
+        tb = ser_frames;
+    }
 }
 
 static void packet(void)
@@ -490,8 +509,24 @@ static void step(void)
         }
         return;
     }
-    if (pst)
+    if (pst) {                          /* a packet's bytes stopped short (lost on the way): nothing would ever end it, and no */
+        if ((unsigned int)(ser_frames - tb) > 120) {      /* XON goes out meanwhile, so the modem and this program would wait for each other */
+            pst = 0;
+            if (session)
+                hang_after = 1;
+            strcpy(msg, "A packet came short (lost ");
+            utoa(ser_lost, msg + strlen(msg), 10);
+            strcat(msg, ", overruns ");
+            utoa(ser_oe, msg + strlen(msg), 10);
+            strcat(msg, "): session dropped.");
+            event(msg);
+        }
         return;
+    }
+    if (session && !hang_after && !vh && !gh && !lst && (unsigned int)(ser_frames - tb) > 5400) {
+        hang_after = 1;                 /* (a stuck client must not lock the others out) */
+        event("Idle for 90 seconds: the session is dropped.");
+    }
     if (qi < qn) {
         c = q[qi++];
         sendstr(c);
@@ -538,9 +573,15 @@ static unsigned char fh;                /* the file being received */
 static unsigned long fsize, fgot, fcrc, fwant;
 static unsigned int chunk;
 static char proj[17], fname[17];
-static unsigned char vh;                /* the file read back from the card (verifying), 0 none */
+/* (vh, the file read back from the card (verifying), 0 none: with the modem's variables above) */
 static unsigned long vc, vgot, vnext;   /* its running CRC-32, bytes read, next WAIT */
 static char fpath[48], *fleaf;          /* PUT's path cut into its names (each ends in 0); the file's name */
+#pragma bss-name (push, "OVL1BSS")           /* (what only the overlay uses: in its bank, not in main RAM) */
+static unsigned char lhead;             /* (gh, FETCH: the file being read; lst: LIST: a listing is open (lhead: its header is next) */
+static unsigned long gleft, gcrc, gsize, gnext;     /* FETCH: bytes still to read, the running CRC-32, the size, the next WAIT */
+static unsigned char gpass;             /* FETCH: 1 the CRC-32 pass, 2 the bytes going out */
+#pragma bss-name (pop)
+#define dent stage                      /* (LIST: DirNext's line: the laptop sends nothing meanwhile) */
 
 static unsigned char okname(const char *s)
 {
@@ -628,17 +669,32 @@ static unsigned char result_there(const char *p)
 
 static void hello(void)
 {
-    static char b[60];
+    static char b[64];
     strcpy(b, "VDEV1 last=");
     strcat(b, last[0] ? last : "-");
     strcat(b, " result=");
     strcat(b, result_there(last) ? "1" : "0");
-    strcat(b, " sub=1");                /* (subfolders in PUT: the laptop looks for this) */
+    strcat(b, " sub=1 pull=1 del=1");     /* (subfolders in PUT; LIST and FETCH; DEL and RMDIR: the laptop looks for these) */
     out(b);
+}
+
+static void blank_back(void)
+{
+    if (blanked) {
+        blankDelay = savblank;
+        blanked = 0;
+    }
 }
 
 static void session_start(void)
 {
+    tb = ser_frames;
+    pst = 0;
+    if (!blanked) {                     /* (no screen saver or blanking while the laptop is connected) */
+        savblank = blankDelay;
+        blankDelay = 0;
+        blanked = 1;
+    }
     session = 1;
     authed = 0;
     cid = pend_cid;
@@ -659,8 +715,18 @@ static void session_end(void)
         fh = vh = 0;
         FDelete(fname);
     }
+    if (gh) {
+        FClose(gh);
+        gh = 0;
+    }
+    if (lst) {                          /* (a listing is read to its end: none stays open) */
+        while (!DirNext(dent))
+            ;
+        lst = 0;
+    }
     session = 0;
     inst = 0;
+    blank_back();
     event("The connection ended.");
 #ifdef DEV_TEST
     {
@@ -757,6 +823,10 @@ static void c_put(char *p)
         proto_byte(0);                  /* (an empty file: done at once) */
 }
 
+static char sroot[] = "/";          /* (a name for the DOS stays in main RAM, not in an overlay's bank) */
+
+#pragma code-name (push, "OVERLAY1")
+#pragma rodata-name (push, "OVL1RO")        /* (its strings too: main RAM has no room) */
 /* INSTALL: the path of a .cvt under VERANDA/ ("%20" is a space). inst: 1 while one is coming */
 static char idir[56], iname[34];
 
@@ -807,7 +877,7 @@ static unsigned char cd_inst(void)
 {
     static char one[34];
     char *a = idir + 1, *e;
-    if (ChDir("/"))
+    if (ChDir(sroot))
         return 1;
     for (;;) {
         e = strchr(a, '/');
@@ -862,6 +932,9 @@ static void c_install(char *p)
     event(m);
     out("GO");
 }
+
+#pragma rodata-name (pop)
+#pragma code-name (pop)
 
 /* the file is whole: it is read back from the card a few hundred bytes at a time from tick (the modem keeps
    being served, and the laptop gets a WAIT every 4 KB: a big file's readback takes longer than the laptop's
@@ -1033,6 +1106,304 @@ static void c_run(char *p)
     hang_after = 1;
 }
 
+#pragma code-name (push, "OVERLAY1")
+#pragma rodata-name (push, "OVL1RO")        /* (its strings too: main RAM has no room) */
+/*---------------------------------------------------------------- LIST and FETCH: anything on the card */
+static void endln(char *d)              /* the line just built at txbuf + txh ends there */
+{
+    txh += strlen(d);
+    txbuf[txh++] = 10;
+}
+
+/* The path is the rest of the line (a name may hold spaces), absolute from the card's root ("/VERANDA/APPS",
+   "/" the root itself), "/" between names. No empty name, none of only dots (no ".", no ".."), no trailing "/",
+   no control byte and none of \ : * ? " = , @ $ (a DOS wildcard or command). The path, or 0 if refused */
+static char *fs_path(char *r)
+{
+    char *s;
+    unsigned char c, seg = 0, dots = 0, n;
+    while (*r == ' ')
+        ++r;
+    n = (unsigned char)strlen(r);
+    while (n && r[n - 1] == ' ')
+        r[--n] = 0;
+    if (!n)
+        return 0;
+    if (*r != '/')
+        return 0;
+    if (!r[1])
+        return r;
+    for (s = r + 1;; ++s) {
+        c = *s;
+        if (!c || c == '/') {
+            if (!seg || dots == seg)
+                return 0;
+            if (!c)
+                return r;
+            seg = dots = 0;
+            continue;
+        }
+        if (c < ' ' || c == 127 || strchr("\\:*?\"=,@$", c))
+            return 0;
+        ++seg;
+        if (c == '.')
+            ++dots;
+    }
+}
+
+static const char badpath[] = "path: /<folder>/<name> from the card's root";
+
+static void c_list(char *p)
+{
+    char *a = fs_path(p);
+    if (!a) {
+        err(badpath);
+        return;
+    }
+    if (ChDir(a)) {
+        err("no such folder");
+        return;
+    }
+    if (DirOpen("=L")) {
+        err("the folder could not be read");
+        return;
+    }
+    dent[125] = 0;
+    lst = lhead = 1;
+}
+
+/* the listing goes out as far as the buffer has room: D - <name> and F <size> <name>, in the card's order,
+   then END. Each line of the long listing is read as shell/dir.c and apps/disktools/walk.c do: the name
+   between quotes, DIR or a type, date, attributes, the size in hex. Built straight into txbuf */
+static void list_fill(void)
+{
+    char *t, *q, *n, *d;
+    unsigned char i, dir;
+    unsigned long sz;
+    while (lst && txh + 220 <= sizeof txbuf) {
+        d = (char *)txbuf + txh;
+        if (DirNext(dent)) {
+            lst = 0;
+            out("END");
+            return;
+        }
+        if (lhead) {
+            lhead = 0;
+            continue;
+        }
+        t = (char *)dent + 3;
+        n = strchr(t, '"');
+        if (!n)
+            continue;                   /* (the footer) */
+        q = strchr(++n, '"');
+        if (!q)
+            continue;
+        *q++ = 0;
+        if (!*n || strlen(n) > 62 || (n[0] == '.' && (!n[1] || (n[1] == '.' && !n[2]))))
+            continue;
+        for (d = n; (unsigned char)*d >= ' '; ++d)
+            ;
+        if (*d)
+            continue;                   /* (a control byte in a name would break the line) */
+        d = (char *)txbuf + txh;
+        while (*q == ' ')
+            ++q;
+        dir = q[0] == 'D' && q[1] == 'I' && q[2] == 'R';
+        if (*q)
+            q += 3;
+        while (*q == ' ' || *q == '<')
+            ++q;
+        if (q[0] >= '0' && q[0] <= '9' && q[4] == '-' && q[7] == '-' && q[13] == ':') {
+            q += 19;
+            while (*q == ' ')
+                ++q;
+        }
+        sz = 0;
+        if (q[0] && q[1] && q[2] == ' ') {
+            q += 3;
+            for (i = 0; i < 8 && q[i] > ' '; ++i)
+                sz = sz << 4 | (q[i] <= '9' ? q[i] - '0' : (q[i] & 15) + 9);
+        } else                          /* (no date: the size in KB or MB as listed) */
+            sz = (unsigned long)(dent[1] | dent[2] << 8) << (t[0] == 'M' ? 20 : 10);
+        if (dir) {
+            strcpy(d, "D - ");
+        } else {
+            strcpy(d, "F ");
+            ultoa(sz, d + 2, 10);
+            strcat(d, " ");
+        }
+        strcat(d, n);
+        endln(d);
+    }
+}
+
+/* Where DEL and RMDIR may reach: the one check. Anywhere on the card (Robert, 2026-12-13), but not "/" and not /DEV itself (the
+   DOS ignores case, so /dev is /DEV). To confine them again, make this: return !strncmp(a, "/DEV/", 5) && a[5]; */
+static unsigned char del_ok(const char *a)
+{
+    return a[1] && !((a[1] | 32) == 'd' && (a[2] | 32) == 'e' && (a[3] | 32) == 'v' && !a[4]);
+}
+
+/* DEL <path> (dir 0): a file; RMDIR <path> (dir 1): an empty folder (the DOS refuses a folder with anything in it). OK or ERR <why> */
+static void c_del(char *p, unsigned char dir)
+{
+    char *a = fs_path(p), *leaf;
+    unsigned char h;
+    if (!a || !(leaf = strrchr(a, '/'))[1]) {
+        err(badpath);
+        return;
+    }
+    if (!del_ok(a)) {
+        err("not allowed: / and /DEV stay");
+        return;
+    }
+    h = !ChDir(a);                      /* (1: it is a folder) */
+    if (h != dir) {
+        err(dir ? "no such folder" : "a folder: use RMDIR");
+        return;
+    }
+    strcpy(msg, dir ? "Removed " : "Deleted ");
+    strncat(msg, a, 60);
+    *leaf++ = 0;
+    if (ChDir(*a ? a : sroot)) {
+        err("no such folder");
+        return;
+    }
+    if (dir) {
+        RmDir(leaf);
+        if (!ChDir(leaf)) {
+            err("the folder is not empty (or could not be removed)");
+            return;
+        }
+    } else {
+        h = FOpen(leaf, 'r');
+        if (h < 2) {
+            err("no such file");
+            return;
+        }
+        FClose(h);
+        FDelete(leaf);
+        h = FOpen(leaf, 'r');
+        if (h >= 2) {
+            FClose(h);
+            err("the file could not be deleted");
+            return;
+        }
+    }
+    out("OK");
+    event(msg);
+}
+
+#define gleaf iname                 /* the file's name, to open it again for its second pass: INSTALL's buffer, free now (and in main RAM: the DOS does not take a name from an overlay's bank) */
+
+/* FETCH <path>: DATA <size> <crc32 hex> and then exactly <size> bytes. The CRC-32 comes first, so the file is
+   read twice: first to the end for its CRC-32 (WAIT <bytes> every 4 KB meanwhile, as PUT's check does), then
+   again as the modem takes the bytes (gpass 1, 2) */
+static void c_fetch(char *p)
+{
+    char *a = fs_path(p), *leaf;
+    if (!a || !(leaf = strrchr(a, '/'))[1]) {
+        err(badpath);
+        return;
+    }
+    if (!ChDir(a)) {
+        err("a folder: use LIST");
+        return;
+    }
+    strcpy(msg, "Sending ");
+    strncat(msg, a, 60);
+    *leaf++ = 0;
+    if (strlen(leaf) >= sizeof gleaf) {
+        err(badpath);
+        return;
+    }
+    strcpy(gleaf, leaf);
+    if (ChDir(*a ? a : sroot)) {
+        err("no such folder");
+        return;
+    }
+    gh = FOpen(leaf, 'r');
+    if (gh < 2) {
+        gh = 0;
+        err("no such file");
+        return;
+    }
+    FSize(gh);
+    gleft = gsize = r0 | (unsigned long)r1 << 16;
+    gcrc = 0xFFFFFFFFUL;
+    gnext = 4096;
+    gpass = 1;
+    event(msg);
+}
+
+static void get_fill(void)
+{
+#pragma bss-name (push, "OVL1BSS")
+    static char b[24];
+#pragma bss-name (pop)
+    unsigned int n;
+    unsigned char k, why;
+    if (gpass == 1) {
+        for (k = 0; k < 4 && gleft; ++k) {
+            n = FRead(gh, txbuf + txh, gleft > 256 ? 256 : (unsigned int)gleft);     /* (read to nowhere: txh stays) */
+            if (n == 0 || n > 256) {
+                why = 1; goto cut;
+            }
+            gcrc = crc32_add(gcrc, txbuf + txh, n);
+            gleft -= n;
+        }
+        if (gleft) {
+            if (gsize - gleft >= gnext) {
+                gnext += 4096;
+                strcpy(b, "WAIT ");
+                ultoa(gsize - gleft, b + 5, 10);
+                out(b);
+            }
+            return;
+        }
+        strcpy(b, "DATA ");
+        ultoa(gsize, b + 5, 10);
+        strcat(b, " ");
+        hex32(gcrc ^ 0xFFFFFFFFUL, b + strlen(b));
+        out(b);
+        gleft = gsize;
+        gpass = 2;
+        FClose(gh);                     /* (again from the start: FSeek is not on every DOS, a reopen is) */
+        gh = FOpen(gleaf, 'r');
+        if (gh < 2) {
+            gh = 0;
+            why = 2;
+            goto cut;
+        }
+    }
+    for (k = 0; k < 4 && gleft && txh + 256 + 16 <= sizeof txbuf; ++k) {
+        n = FRead(gh, txbuf + txh, gleft > 256 ? 256 : (unsigned int)gleft);
+        if (n == 0 || n > 256) {
+            why = 3; goto cut;
+        }
+        txh += n;
+        gleft -= n;
+    }
+    if (!gleft) {
+        FClose(gh);
+        gh = 0;
+    }
+    return;
+cut:                                    /* (a read error: the line is hung up, the bytes stop short) */
+    strcpy(msg, "FETCH stopped: read error ");
+    msg[26] = (char)(48 + why);
+    msg[27] = 0;
+    event(msg);
+    if (gh)
+        FClose(gh);
+    gh = 0;
+    hang_after = 1;
+}
+
+
+#pragma rodata-name (pop)
+#pragma code-name (pop)
+
 static void c_get(char *p)
 {
     char *a = word(&p);
@@ -1090,7 +1461,15 @@ static void proto_line(void)
         }
         return;
     }
+    if (gh || lst) {                    /* (a transfer is going out: the laptop says nothing meanwhile) */
+        hang_after = 1;
+        return;
+    }
     if (!strcmp(w, "PUT")) c_put(p);
+    else if (!strcmp(w, "LIST")) c_list(p);
+    else if (!strcmp(w, "FETCH")) c_fetch(p);
+    else if (!strcmp(w, "DEL")) c_del(p, 0);
+    else if (!strcmp(w, "RMDIR")) c_del(p, 1);
     else if (!strcmp(w, "INSTALL")) c_install(p);
     else if (!strcmp(w, "RUN")) c_run(p);
     else if (!strcmp(w, "GET")) c_get(p);
@@ -1105,7 +1484,7 @@ static void proto_line(void)
         out("OK bye");
         hang_after = 1;
     } else
-        err("what? (AUTH PUT INSTALL RUN GET STAT BYE)");
+        err("what? (AUTH PUT INSTALL RUN GET LIST FETCH DEL RMDIR STAT BYE)");
 }
 
 static void proto_byte(unsigned char c)
@@ -1146,7 +1525,7 @@ static void proto_byte(unsigned char c)
 
 /*---------------------------------------------------------------- serial */
 static unsigned char lastcr;
-static void tick(void)
+static void tick_main(void)
 {
     unsigned int n, i, t;
     unsigned char c;
@@ -1170,6 +1549,7 @@ static void tick(void)
                     t = pwant - plen;
                 memcpy(stage + plen, rx + i, t);
                 plen += t;
+                tb = ser_frames;
                 i += t - 1;
                 if (plen == pwant)
                     packet();
@@ -1214,6 +1594,17 @@ static void tick(void)
         }
         return;
     }
+    if (session && !hang_after && op != OP_SEND && (gh || lst)) {
+        if (txt) {                      /* (what is sent makes room) */
+            memmove(txbuf, txbuf + txt, txh - txt);
+            txh -= txt;
+            txt = 0;
+        }
+        if (gh)
+            get_fill();
+        else
+            list_fill();
+    }
     step();
     if (vh && !pst && session)
         verify_slice();
@@ -1226,6 +1617,15 @@ static void tick(void)
         asm("jmp $FFFF");
 #endif
     }
+}
+
+/* the program runs with overlay 1 (LIST, GET, INSTALL: the code that does not fit below $8800) mapped at $A000 */
+static void tick(void)
+{
+    unsigned char b = RAMBANK;
+    RAMBANK = obank;
+    tick_main();
+    RAMBANK = b;
 }
 
 static void modem_start(void)
@@ -1252,6 +1652,7 @@ static void modem_start(void)
 
 static void modem_stop(unsigned char reset)
 {
+    blank_back();
     if (mst == M_OFF)
         return;
     if (reset && mst == M_RUN) {
@@ -1412,6 +1813,8 @@ int main(void)
     for (i = 0; i < 0x1C0; ++i)         /* the C stack's deepest (512 bytes below $8800, as Veranda Update's gate) */
         CSTK[i] = 0xA5;
 #endif
+    LoadOverlay(1, 0);
+    obank = r1L;
     vr_alert_icon = vr_icon;
     theme_load();
     theme_palette();

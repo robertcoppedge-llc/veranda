@@ -8,6 +8,7 @@ description = Builds pushed from the laptop over Wi-Fi, run here (push only).
 mode        = 640x480
 # the Veranda it needs: 10 is the API level of the SDK this was made with
 api         = 10
+overlays    = banked
 # the icons: black and white (24 x 21), colour (32 x 32), small (16 x 16)
 icon        = icon.pbm
 icon3       = icon.txt

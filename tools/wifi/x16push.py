@@ -6,6 +6,10 @@ and optionally run it there and bring back its RESULT.TXT.
             [--token TOKEN] [--port 6464] [--timeout 180] [--out DIR] [--skip-invalid]
     x16push [host] --install "Veranda Dev.cvt" [--to VERANDA/APPS/Internet]     (install .cvt files)
     x16push --find                                                               (print the X16's address)
+    x16push [host] --list /PATH [-r]                  (list a folder of the X16's card: any folder)
+    x16push [host] --get /PATH/FILE [LOCAL] [-r]      (fetch a file, or with -r a whole folder, from any place on the card)
+    x16push [host] --del /DEV/PROJECT/FILE ...        (delete files on the card, anywhere but / and /DEV)
+    x16push [host] --rmdir /DEV/PROJECT/FOLDER ...    (remove empty folders, anywhere but / and /DEV)
 
     x16push build\SNAKE.PRG --run --fetch-result
     x16push 192.168.4.77 build\SNAKE.PRG --run --fetch-result
@@ -20,6 +24,14 @@ and optionally run it there and bring back its RESULT.TXT.
   it over the old one (the old file stays until the new one has its name). .cvt files under VERANDA/
   only; the kernel files (VERANDA.PRG, VERANDA.SYS, RBOOT) are not touched: Veranda Update does those.
 
+- --list and --get (Veranda Dev with pull=1 in its greeting): LIST and FETCH reach anything on the SD card, any
+  absolute path from its root (/VERANDA/APPS, /DEV/SNAKE/SNAKE.PRG), or a path below /DEV (SNAKE/SNAKE.PRG);
+  PUT still stays under /DEV/<project>/. A name with a space is written as it is. --get checks the file's
+  CRC-32 (the X16 reads the file once for it before it sends, then sends) and writes it under a temporary name
+  (.part) that takes its name only when the CRC-32 matches. Wire format: docs/wifi-list-fetch.md.
+- --del and --rmdir (del=1 in the greeting): DEL deletes a file, RMDIR removes an empty folder (nothing in it, or the X16 refuses).
+  Any path on the card, but never "/" or /DEV itself.
+
 PUSH only: Veranda Dev listens while it is open on the X16 (its window shows the X16's address,
 the port and the token); this tool connects to it. Nothing on the X16 asks the laptop for anything.
 
@@ -33,6 +45,8 @@ the port and the token); this tool connects to it. Nothing on the X16 asks the l
   which were left out). Empty folders are not made. --project may name a subfolder
   (--project ROCKRUN/HISCORES: the files go to /DEV/ROCKRUN/HISCORES/); any other letter in
   --project is refused, not dropped (it used to be: ROCKRUN/HISCORES became /DEV/ROCKRUNHISCORES).
+  A session the X16 drops mid-file (bytes lost on its serial line: Dev says so in its window and deletes the part) is
+  taken up again: the file is sent again, up to 3 tries.
   Subfolders need the Veranda Dev that says "sub=1" in its greeting (the one built with this
   feature); an older one is told so before any file goes. A PRG over 38,657 bytes is refused only
   at the top of /DEV/<project>/ (the only place --run starts one from).
@@ -313,6 +327,191 @@ def install(k, path, to, bad_crc=False):
           % (dest, len(data), crc, time.time() - t))
 
 
+BADCHARS = set('\\:*?"=,@$')
+
+
+def remote_path(p):
+    """the path for LIST and FETCH, checked as the X16 checks it: absolute from the card's root ("/VERANDA/APPS";
+    here a path without the leading / is taken as below /DEV); spaces are as they are (the X16 takes the rest of the line)"""
+    p = re.sub('/+', '/', p.replace('\\', '/')).strip()
+    if len(p) > 1:
+        p = p.rstrip('/')
+    if not p.startswith('/'):         # (a path without the leading / is below /DEV: SNAKE/SNAKE.PRG; the X16 is always sent the absolute one)
+        p = '/DEV/' + p
+    names = p.split('/')[1:] if p != '/' else []
+    if not p or any(n == '' or set(n) == {'.'} for n in names):
+        raise Refused('%r: no empty name, no . or .. in a path' % p)
+    if any(ord(c) < 32 or ord(c) > 126 or c in BADCHARS for c in p):
+        raise Refused('%s: control characters and the letters \\ : * ? " = , @ $ are not taken' % p)
+    if len(p) > 90:
+        raise Refused('%s: the X16 takes a command line of 99 bytes at most' % p)
+    return p, p
+
+
+def list_dir(k, remote):
+    """[(kind 'D' or 'F', size, name)] of a folder, in the card's order: D - <name> and F <size> <name>, then END"""
+    p, e = remote_path(remote)
+    k.send('LIST ' + e)
+    found = []
+    while True:
+        r = k.line()
+        if r.startswith('ERR'):
+            raise Refused(r)
+        if r.startswith('WAIT'):
+            continue
+        if r == 'END':
+            return found
+        m = re.match(r'^D - (.+)$', r)
+        if m:
+            found.append(('D', 0, m.group(1)))
+            continue
+        m = re.match(r'^F ([0-9]+) (.+)$', r)
+        if not m:
+            raise ConnectionError('LIST %s: unexpected line %r' % (p, r))
+        found.append(('F', int(m.group(1)), m.group(2)))
+
+
+def show_list(k, remote, recursive):
+    p, _e = remote_path(remote)
+    entries = sorted(list_dir(k, p), key=lambda t: (t[0] != 'D', t[2].upper()))
+    base = '' if p == '/' else p
+    print('%s: %d entries' % (p, len(entries)) if not recursive else p)
+    for kind, size, name in entries:
+        print('%s %10s  %s%s' % ('d' if kind == 'D' else '-', '' if kind == 'D' else size, name, '/' if kind == 'D' else ''))
+    if recursive:
+        for kind, size, name in entries:
+            if kind == 'D':
+                print()
+                show_list(k, base + '/' + name, True)
+
+
+def get_file(k, remote, local):
+    """one file from the card to local: DATA <size> <crc32>, then <size> bytes; kept only if the CRC-32 matches.
+    The X16 reads the file once for its CRC-32 first (WAIT lines meanwhile), then sends it"""
+    p, e = remote_path(remote)
+    t = time.time()
+    k.send('FETCH ' + e)
+    old = k.s.gettimeout()
+    k.s.settimeout(WAITS)
+    try:
+        while True:
+            r = k.line()
+            if not r.startswith('WAIT'):
+                break
+    except socket.timeout:
+        raise ConnectionError('FETCH %s: timed out waiting for the X16 to read the file' % p)
+    if r.startswith('ERR'):
+        raise Refused(r)
+    m = re.match(r'^DATA ([0-9]+) ([0-9A-Fa-f]{8})$', r)
+    if not m:
+        raise ConnectionError('FETCH %s: unexpected answer %r' % (p, r))
+    size, want = int(m.group(1)), int(m.group(2), 16)
+    tmp = local + '.part'
+    crc = got = 0
+    k.s.settimeout(30)
+    try:
+        with open(tmp, 'wb') as f:
+            while got < size:
+                d = k.bytes(min(4096, size - got))
+                f.write(d)
+                crc = zlib.crc32(d, crc)
+                got += len(d)
+    except OSError as ex:                 # (timeouts and a closed connection, also ConnectionError)
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise ConnectionError('FETCH %s: %s after %d of %d bytes' % (p, ex or 'cut', got, size))
+    finally:
+        k.s.settimeout(old)
+    if crc & 0xFFFFFFFF != want:
+        os.remove(tmp)
+        raise ConnectionError('FETCH %s: the CRC-32 does not match (X16 %08x, received %08x)' % (p, want, crc & 0xFFFFFFFF))
+    os.replace(tmp, local)
+    dt = time.time() - t
+    print('x16push: %s -> %s, %d bytes, CRC-32 %08x (%.1f s, %.0f B/s)' % (p, local, size, crc & 0xFFFFFFFF, dt, size / dt if dt else 0))
+    return size
+
+
+def get_tree(k, remote, local):
+    """a folder and everything under it"""
+    p, _e = remote_path(remote)
+    os.makedirs(local, exist_ok=True)
+    files = 0
+    for kind, size, name in list_dir(k, p):
+        dest = os.path.join(local, name)
+        sub = ('' if p == '/' else p) + '/' + name
+        if kind == 'D':
+            files += get_tree(k, sub, dest)
+        else:
+            get_file(k, sub, dest)
+            files += 1
+    return files
+
+
+def remove(k, cmd, remote):
+    """DEL or RMDIR of one path: the X16 answers OK or ERR <why>"""
+    p, _e = remote_path(remote)
+    k.send('%s %s' % (cmd, p))
+    r = k.line()
+    if r != 'OK':
+        raise ConnectionError('%s %s: %s' % (cmd, p, r[4:] if r.startswith('ERR ') else r))
+    print('x16push: %s %s' % ('deleted' if cmd == 'DEL' else 'removed folder', p))
+
+
+def remote_cmd(o, host, cfg):
+    """--list and --get: 0 ok, 1 error, 2 refused"""
+    token = o.token or os.environ.get('X16PUSH_TOKEN') or cfg.get('token')
+    if not token:
+        print('x16push: give the token Veranda Dev shows (--token XXXXXX); it is kept for next time', file=sys.stderr)
+        return 1
+    if o.get and len(o.get) > 2:
+        print('x16push: --get REMOTE [LOCAL]', file=sys.stderr)
+        return 1
+    try:
+        k, hello = connect(host, o.port, token)
+        try:
+            if (o.list is not None or o.get) and hello.get('pull') != '1':
+                print("x16push: this Veranda Dev cannot list or send files yet (its greeting has no pull=1): install the new one; nothing was asked", file=sys.stderr)
+                return 2
+            if (o.delete or o.rmdir) and hello.get('del') != '1':
+                print("x16push: this Veranda Dev cannot delete yet (its greeting has no del=1): install the new one; nothing was asked", file=sys.stderr)
+                return 2
+            if o.token and cfg.get('token') != o.token:
+                cfg['token'] = o.token
+                save_cfg(cfg)
+            if o.delete or o.rmdir:
+                for r in o.delete or []:
+                    remove(k, 'DEL', r)
+                for r in o.rmdir or []:
+                    remove(k, 'RMDIR', r)
+            elif o.list is not None:
+                show_list(k, o.list, o.recursive)
+            else:
+                remote = o.get[0]
+                p, _e = remote_path(remote)
+                local = o.get[1] if len(o.get) > 1 else None
+                if o.recursive:
+                    local = local or (os.path.basename(p) or 'x16-card')
+                    n = get_tree(k, p, local)
+                    print('x16push: %d files from %s in %s' % (n, p, local))
+                else:
+                    name = os.path.basename(p)
+                    if local is None:
+                        local = name
+                    elif os.path.isdir(local):
+                        local = os.path.join(local, name)
+                    get_file(k, p, local)
+            k.send('BYE')
+        finally:
+            k.close()
+    except Refused as e:
+        print('x16push: refused: %s' % e, file=sys.stderr)
+        return 2
+    except (OSError, ConnectionError) as e:
+        print('x16push: %s' % e, file=sys.stderr)
+        return 1
+    return 0
+
+
 def fetch(host, port, token, project, timeout, outdir):
     end = time.time() + timeout
     print('x16push: waiting for the program to end and Veranda Dev to come back (up to %d s)' % timeout)
@@ -367,6 +566,11 @@ def main(argv=None):
     a.add_argument('--find', action='store_true', help="print the X16's address and stop")
     a.add_argument('--subnet', help="the /24 to probe, as 192.168.4 (default: the laptop's own)")
     a.add_argument('--skip-invalid', action='store_true', help='push the files whose names the X16 takes and list the rest (default: refuse all)')
+    a.add_argument('--list', metavar='PATH', help="list a folder of the X16's card (any absolute path, as /DEV/SNAKE)")
+    a.add_argument('--get', nargs='+', metavar='REMOTE [LOCAL]', help="fetch a file from the X16's card (any path); host before it, not after")
+    a.add_argument('--del', dest='delete', nargs='+', metavar='PATH', help="delete files on the X16's card (any path but / and /DEV)")
+    a.add_argument('--rmdir', nargs='+', metavar='PATH', help="remove empty folders on the X16's card (any path but / and /DEV)")
+    a.add_argument('-r', '--recursive', action='store_true', help='with --list: the folders under it too; with --get: a whole folder')
     a.add_argument('--install', action='store_true', help='the files are .cvt programs to install on the X16')
     a.add_argument('--to', default='VERANDA/APPS/Internet', help='(--install) the folder on the card')
     a.add_argument('--no-size-check', action='store_true', help=argparse.SUPPRESS)  # (tests: let the X16 refuse)
@@ -393,6 +597,8 @@ def main(argv=None):
     if o.find:
         print(host)
         return 0
+    if o.list is not None or o.get or o.delete or o.rmdir:
+        return remote_cmd(o, host, cfg)
     if not args:
         print('x16push: nothing to push', file=sys.stderr)
         return 1
@@ -461,7 +667,17 @@ def main(argv=None):
             else:
                 t0 = time.time()
                 for f, rel in files:
-                    put(k, project, f, rel, check=not o.no_size_check, sub=sub)
+                    for attempt in (1, 2, 3):      # (a packet's bytes can be lost on the X16's UART: Veranda Dev then drops the session and deletes the part; the file is sent again)
+                        try:
+                            put(k, project, f, rel, check=not o.no_size_check, sub=sub)
+                            break
+                        except (OSError, ConnectionError) as ex:
+                            if attempt == 3:
+                                raise
+                            print('x16push: %s: %s: sending %s again (try %d of 3)' % (rel, ex, rel, attempt + 1), file=sys.stderr)
+                            k.close()
+                            time.sleep(4)
+                            k, hello = connect(host, o.port, token, quiet=True)
                 folders = {rel.rsplit('/', 1)[0] for f, rel in files if '/' in rel}
                 print('x16push: %d files (%d in %d folders) pushed to /DEV/%s/ in %.0f s' % (len(files), sum(1 for f, rel in files if '/' in rel), len(folders), project, time.time() - t0))
                 if runf:

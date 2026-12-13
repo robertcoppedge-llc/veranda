@@ -54,6 +54,40 @@ for run in listening:1 push:99; do
 		HOME=$D $P "$D/BIG.PRG" --token $TOKEN --no-size-check > "$D/push-big.txt" 2>&1; rc2=$?
 		sleep 1
 		HOME=$D $P "$D/BIG.PRG" --token $TOKEN > "$D/push-big-local.txt" 2>&1; rc3=$?
+		# finding the X16 (no host), and the address kept; a stale kept address is found again
+		PY="python3 -u $REPO/tools/wifi/x16push.py --port $lport --subnet 127.0.0"
+		export X16PUSH_CFG=$D/x16push.json
+		$PY --find > "$D/find1.txt" 2>&1; rcf1=$?
+		sleep 1
+		$PY --find > "$D/find2.txt" 2>&1; rcf2=$?
+		sleep 1
+		echo '{"host": "127.0.0.9"}' > "$X16PUSH_CFG"
+		$PY --find > "$D/find3.txt" 2>&1; rcf3=$?
+		sleep 1
+		# installing .cvt files: new, replaced, a wrong CRC-32 (the old one stays), refused places
+		mkdir -p "$D/cvt"; printf 'FIRST-VERSION-OF-THE-TEST-APP-0123456789' > "$D/cvt/Test App.cvt"
+		$PY --token $TOKEN --install "$D/cvt/Test App.cvt" > "$D/inst1.txt" 2>&1; rci1=$?
+		sleep 1
+		head -c 3000 /dev/urandom > "$D/cvt/Test App.cvt"; cp "$D/cvt/Test App.cvt" "$D/second.cvt"
+		$PY --install "$D/cvt/Test App.cvt" > "$D/inst2.txt" 2>&1; rci2=$?
+		sleep 1
+		head -c 2000 /dev/urandom > "$D/cvt/Test App.cvt"
+		$PY --install "$D/cvt/Test App.cvt" --bad-crc > "$D/inst3.txt" 2>&1; rci3=$?
+		sleep 1
+		$PY --install "$D/cvt/Test App.cvt" --to VERANDA/.SYSTEM > "$D/inst4.txt" 2>&1; rci4=$?
+		sleep 1
+		$PY --install "$D/cvt/Test App.cvt" --to VERANDA/../ETC > "$D/inst5.txt" 2>&1; rci5=$?
+		sleep 1
+		for f in find1 find2 find3 inst1 inst2 inst3 inst4 inst5; do sed "s/^/    $f: /" "$D/$f.txt"; done
+		IDIR=$D/fs/VERANDA/APPS/Internet
+		[ $rcf1 = 0 ] && grep -qx 127.0.0.1 "$D/find1.txt" || { echo "devsmoke: FAIL the X16 was not found"; fail=1; }
+		[ $rcf2 = 0 ] && [ "$(tail -1 "$D/find2.txt")" = 127.0.0.1 ] || { echo "devsmoke: FAIL the kept address"; fail=1; }
+		[ $rcf3 = 0 ] && grep -q "127.0.0.1" "$D/find3.txt" && grep -q '"host": "127.0.0.1"' "$X16PUSH_CFG" || { echo "devsmoke: FAIL a stale address was not found again"; fail=1; }
+		[ $rci1 = 0 ] && [ $rci2 = 0 ] && cmp -s "$IDIR/Test App.cvt" "$D/second.cvt" || { echo "devsmoke: FAIL install: the file is not the second version ($rci1 $rci2)"; fail=1; }
+		[ $rci3 = 2 ] && grep -q "crc" "$D/inst3.txt" && cmp -s "$IDIR/Test App.cvt" "$D/second.cvt" || { echo "devsmoke: FAIL a wrong CRC-32 was not refused with the old file kept ($rci3)"; fail=1; }
+		[ $rci4 = 2 ] && [ $rci5 = 2 ] || { echo "devsmoke: FAIL install into .SYSTEM or .. was not refused ($rci4 $rci5)"; fail=1; }
+		ls "$IDIR" | grep -q 'DEVIN\|BAK' && { echo "devsmoke: FAIL a temporary file was left: $(ls "$IDIR" | grep 'DEVIN\|BAK')"; fail=1; }
+		unset X16PUSH_CFG
 		HOME=$D $P "$D/VDTEST.PRG" --token $TOKEN --run --fetch-result --timeout 150 > "$D/push.txt" 2>&1; rc4=$?
 		for f in push-wrongtoken push-big push-big-local push; do sed "s/^/    $f: /" "$D/$f.txt"; done
 		[ $rc1 = 2 ] || { echo "devsmoke: FAIL wrong token not refused ($rc1)"; fail=1; }

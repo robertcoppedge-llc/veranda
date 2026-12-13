@@ -139,11 +139,10 @@
       }
     },
     {
-      "label": "X16: push a build to Veranda Dev and run it",
+      "label": "X16: push a build to Veranda Dev and run it (finds the X16 itself)",
       "type": "shell",
       "command": "${workspaceFolder}\\tools\\wifi\\x16push.cmd",
       "args": [
-        "${input:x16host}",
         "${input:x16files}",
         "--run",
         "--fetch-result"
@@ -153,20 +152,47 @@
         "reveal": "always",
         "panel": "dedicated"
       }
+    },
+    {
+      "label": "X16: find the X16 on the network (Veranda Dev must be open)",
+      "type": "shell",
+      "command": "${workspaceFolder}\\tools\\wifi\\x16push.cmd",
+      "args": [
+        "--find"
+      ],
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      }
+    },
+    {
+      "label": "X16: install a .cvt program on the X16 (push update, no Veranda Update clicks)",
+      "type": "shell",
+      "command": "${workspaceFolder}\\tools\\wifi\\x16push.cmd",
+      "args": [
+        "--install",
+        "${input:cvtfile}"
+      ],
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      }
     }
   ],
   "inputs": [
-    {
-      "id": "x16host",
-      "type": "promptString",
-      "description": "The X16's address (Veranda Dev shows it)",
-      "default": ""
-    },
     {
       "id": "x16files",
       "type": "promptString",
       "description": "A project folder or a PRG to push",
       "default": "build\\GAME.PRG"
+    },
+    {
+      "id": "cvtfile",
+      "type": "promptString",
+      "description": "A .cvt to install (goes to VERANDA/APPS/Internet; add --to <folder> is for the command line)",
+      "default": "build\\wsl-dist\\VERANDA\\APPS\\Internet\\Veranda Dev.cvt"
     }
   ]
 }

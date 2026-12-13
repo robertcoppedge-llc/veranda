@@ -132,3 +132,21 @@ Zimodem's listener with ATF3 (does the unsolicited CONNECT come through, or wait
 ### Follow-ups
 - Add a "push to X16" task to the other X16 project repos (not done yet, by design).
 - Polling: only if Robert asks for it.
+
+## 5. Follow-up, 2026-12-12 evening: Wi-Fi at power-on, finding the X16, installing by push
+
+### Why the X16 did not rejoin Wi-Fi at power-on (fixed in commit e4103ad)
+Zimodem (the card's firmware) keeps a joined network only in its memory: ATW"name,password" joins, but the name and password are written to the card's flash only by AT&W, and the modem reads them at power-on and reconnects by itself (zcommand.ino: reSaveConfig, loadConfig). Veranda Wi-Fi only saved when the user pressed W after joining (the join message said so, but it is easy to miss), and at its start it read the status once: a saved network still connecting (the ESP takes a few seconds after power-on) showed as "Not joined".
+Fix in apps/wifi: a join that works is saved at once (AT&W, at 115200 as before); at the start a saved network that is not up is looked at again (3 s apart, twice), then reconnected (ATC: Zimodem joins the saved network); with nothing saved, or a failed reconnect, the strongest known network (WIFI.LST) in range is joined, else the newest known one by name (hidden networks are not in scans); R reconnects by hand. A modem that is already joined is left alone ("Already joined: ..."). Emulator smoke: tools/wifi/smoke.sh runs bootup, bootdown and bootnone besides the old runs.
+Networks joined before this change were never saved: join once more (it saves itself), or press W.
+Not board-tested: how the card behaves at power-on with the saved settings, and whether ATC does what zcommand.ino says.
+
+### x16push finds the X16
+x16push without an address tries the kept one, else probes the laptop's own /24 (port 6464) for Veranda Dev's VDEV1 greeting and keeps the address in %USERPROFILE%\.x16push.json (re-found when it stops answering). The token is typed once (--token) and kept once the X16 accepted it. Finding does not pair or trust anything: the token and the paired laptop address are still checked by Veranda Dev. x16push --find prints the address; a Wi-Fi module's MAC (from the ARP table) is shown as a hint when it is Espressif's.
+
+### Installing by push (Veranda Dev INSTALL)
+x16push --install "Veranda Dev.cvt" [--to VERANDA/APPS/Internet] writes the .cvt under a temporary name (~DEVIN.TMP) in its folder, reads it back from the card and checks the CRC-32, then vr_commit (the SDK's safe save: the old file is renamed aside, the new one takes the name, the old one is deleted last; a failure puts the old one back). Only .cvt files under VERANDA/ and not in a folder starting with a dot (.SYSTEM) or with ".."; folders are made if missing (so new groups can be created: --to VERANDA/APPS/MyGroup). The kernel (VERANDA.PRG, VERANDA.SYS, RBOOT) is not touched here: that stays with Veranda Update, which keeps an undo. The smoke test installs a new file, replaces it, refuses a wrong CRC (old file kept) and refuses .SYSTEM and "..".
+The first install of Veranda Dev itself still needs Veranda Update (or the SD): nothing runs on the X16 to receive it.
+
+### Start with Veranda: not built (Robert to decide)
+Veranda has two hooks: START.REQ (read once at each desktop start, deleted first) and AUTOSTART.cvt in the card's root (starts instead of the desktop). A START.REQ written by Dev would restart Dev after every Quit unless Quit deletes it, and a crash would restart it at every boot; the safe version is "Dev writes START.REQ while open and deletes it on Quit", which only brings Dev back after a reset or power cut while it was open. Not built; say if wanted.

@@ -12,6 +12,13 @@
                                              -> GO | ERR <why>; then the bytes in
                                                 chunks of 1024, each -> ACK <bytes so far>;
                                                 at the end -> OK <crc32> | ERR crc
+             INSTALL <size> <crc32> <path>   -> GO | ERR <why>; the bytes as PUT; the path is
+                                                VERANDA/<folders>/<name>.cvt with %20 for each space;
+                                                the file is written under a temporary name in its folder,
+                                                its CRC-32 is read back from the card, and only then
+                                                does it take the name (vr_commit: the old file is
+                                                renamed first and stays until the new one has the name)
+                                                -> OK <crc32> installed | ERR
              RUN <project> <file>            -> OK run | ERR <why>; then the X16
                                                 hangs up and BASIC runs it (Veranda kept)
              GET [<project>]                 -> DATA <size> <crc32> + the bytes of
@@ -40,6 +47,7 @@
 #include <vralert.h>
 #include <vrpath.h>
 #include <vrser.h>
+#include <vrsave.h>
 
 #define APP_NAME "Veranda Dev"
 #define APP_PATH "/VERANDA/APPS/Internet/Veranda Dev"
@@ -227,18 +235,20 @@ static void say(const char *s)
 }
 
 /*---------------------------------------------------------------- CRCs */
-static unsigned long crc32t[256];
+static unsigned long crc32t[16];          /* (a nibble at a time: 64 bytes, not 1 KB: the program's RAM is tight) */
 static unsigned char crc8t[256];
 static void crc_init(void)
 {
     unsigned int i;
     unsigned char k, c;
     unsigned long v;
-    for (i = 0; i < 256; ++i) {
+    for (i = 0; i < 16; ++i) {
         v = i;
-        for (k = 8; k; --k)
+        for (k = 4; k; --k)
             v = (v & 1) ? (v >> 1) ^ 0xEDB88320UL : v >> 1;
         crc32t[i] = v;
+    }
+    for (i = 0; i < 256; ++i) {
         c = (unsigned char)i;
         for (k = 8; k; --k)
             c = (c & 1) ? (c >> 1) ^ 0x8C : c >> 1;
@@ -248,7 +258,11 @@ static void crc_init(void)
 static unsigned long crc32_add(unsigned long c, const unsigned char *p, unsigned int n)
 {
     while (n--)
-        c = crc32t[(unsigned char)c ^ *p++] ^ (c >> 8);
+    {
+        c ^= *p++;
+        c = crc32t[(unsigned char)c & 15] ^ (c >> 4);
+        c = crc32t[(unsigned char)c & 15] ^ (c >> 4);
+    }
     return c;
 }
 static void hex32(unsigned long v, char *o)
@@ -277,8 +291,9 @@ static unsigned int pid, pwant, plen;
 static unsigned char stage[256];
 static unsigned int cid, pend_cid;      /* the session's channel; the one being checked */
 static char peer[16];
+static unsigned char inst;
 static unsigned char session, authed, hang_after, run_after, result_sent;
-static unsigned char txbuf[2400];
+static unsigned char txbuf[1900];
 static unsigned int txh, txt, sendn;
 
 static void sendstr(const char *s)
@@ -593,6 +608,7 @@ static void session_end(void)
         FDelete(fname);
     }
     session = 0;
+    inst = 0;
     event("The connection ended.");
 #ifdef DEV_TEST
     if (result_sent)
@@ -674,6 +690,112 @@ static void c_put(char *p)
         proto_byte(0);                  /* (an empty file: done at once) */
 }
 
+/* INSTALL: the path of a .cvt under VERANDA/ ("%20" is a space). inst: 1 while one is coming */
+static char idir[56], iname[34];
+
+static unsigned char inst_path(char *p)
+{
+    static char t[90];
+    unsigned char n = 0, i, seg = 0, depth = 0;
+    char *s;
+    for (s = p; *s && n < sizeof t - 1; ++s) {
+        if (s[0] == '%' && s[1] == '2' && s[2] == '0') {
+            t[n++] = ' ';
+            s += 2;
+        } else
+            t[n++] = *s;
+    }
+    t[n] = 0;
+    if (*s || n < 14 || memcmp(t, "VERANDA/", 8) || t[8] == '.' || t[8] == '/')
+        return 1;
+    for (i = 0; i < n; ++i) {
+        if (t[i] == '/') {
+            if (!seg || ++depth > 4)
+                return 1;
+            seg = 0;
+        } else {
+            if (t[i] < ' ' || t[i] > 'z' || t[i] == '\\' || t[i] == ':' || t[i] == '*' || t[i] == '?' || t[i] == '"' || t[i] == '=' || t[i] == ',' || t[i] == '@' || t[i] == '$')
+                return 1;
+            if (t[i] == '.' && (!seg || t[i - 1] == '.' || (t[i + 1] == '.')))
+                return 1;           /* no "..", no segment starting with a dot (.SYSTEM) */
+            if (++seg > 30)
+                return 1;
+        }
+    }
+    s = strrchr(t, '/');
+    if (!s || !s[1] || strlen(s + 1) > sizeof iname - 1)
+        return 1;
+    n = (unsigned char)strlen(s + 1);
+    if (n < 5 || t[strlen(t) - 4] != '.' || (t[strlen(t) - 3] | 32) != 'c' || (t[strlen(t) - 2] | 32) != 'v' || (t[strlen(t) - 1] | 32) != 't')
+        return 1;                   /* only .cvt files */
+    strcpy(iname, s + 1);
+    *s = 0;
+    idir[0] = '/';
+    strncpy(idir + 1, t, sizeof idir - 2);
+    idir[sizeof idir - 1] = 0;
+    return 0;
+}
+
+static unsigned char cd_inst(void)
+{
+    static char one[34];
+    char *a = idir + 1, *e;
+    if (ChDir("/"))
+        return 1;
+    for (;;) {
+        e = strchr(a, '/');
+        if (e)
+            *e = 0;
+        strcpy(one, a);
+        if (ChDir(one) && (MkDir(one) || ChDir(one))) {
+            if (e)
+                *e = '/';
+            return 1;
+        }
+        if (!e)
+            return 0;
+        *e = '/';
+        a = e + 1;
+    }
+}
+
+static void c_install(char *p)
+{
+    char *s = word(&p), *c = word(&p), *path = word(&p);
+    static char m[80];
+    if (!*s || strlen(c) != 8 || inst_path(path)) {
+        err("INSTALL <size> <crc32> VERANDA/<folders>/<name>.cvt (%20 for a space; .cvt only, not .SYSTEM)");
+        return;
+    }
+    fwant = atol(s);
+    if (fwant < 16 || fwant > MAXFILE) {
+        err("size: 16 bytes to 512 KB");
+        return;
+    }
+    if (cd_inst()) {
+        err("the folder could not be made");
+        return;
+    }
+    strcpy(fname, "~DEVIN.TMP");
+    fh = FOpen(fname, 'w');
+    if (fh < 2) {
+        fh = 0;
+        err("the file could not be written");
+        return;
+    }
+    inst = 1;
+    fcrc = hexval(c);
+    fgot = 0;
+    chunk = 0;
+    fsize = 0xFFFFFFFFUL;
+    strcpy(m, "Installing ");
+    strncat(m, idir + 1, 30);
+    strcat(m, "/");
+    strncat(m, iname, 30);
+    event(m);
+    out("GO");
+}
+
 static void put_end(void)
 {
     static char b[40];
@@ -690,11 +812,27 @@ static void put_end(void)
     c ^= 0xFFFFFFFFUL;
     if (c != fcrc) {
         FDelete(fname);
+        inst = 0;
         err("crc: the file on the card is not what was sent (deleted)");
         return;
     }
     strcpy(b, "OK ");
     hex32(c, b + 3);
+    if (inst) {                         /* verified: now it takes its name, the old file stays until it has */
+        unsigned char r;
+        inst = 0;
+        r = vr_commit(fname, iname);
+        if (r) {
+            if (r == VC_LONG)
+                FDelete(fname);
+            err(vr_commit_text(r));
+            return;
+        }
+        strcat(b, " installed");
+        out(b);
+        event("Installed (CRC-32 checked on the card; Veranda lists it at its next look).");
+        return;
+    }
     out(b);
     strcpy(b, "Received, CRC-32 ");
     hex32(c, b + 17);
@@ -758,7 +896,7 @@ static void c_get(char *p)
         unsigned int k, at;
         out("DATA 00000 00000000");     /* (filled in below) */
         at = txh;
-        while (n < 2000 && (k = FRead(h, txbuf + at + n, 2000 - n > 256 ? 256 : 2000 - n)) != 0 && k <= 256)
+        while (n < 1500 && (k = FRead(h, txbuf + at + n, 1500 - n > 256 ? 256 : 1500 - n)) != 0 && k <= 256)
             n += k;
         FClose(h);
         strcpy(b, "DATA ");
@@ -799,6 +937,7 @@ static void proto_line(void)
         return;
     }
     if (!strcmp(w, "PUT")) c_put(p);
+    else if (!strcmp(w, "INSTALL")) c_install(p);
     else if (!strcmp(w, "RUN")) c_run(p);
     else if (!strcmp(w, "GET")) c_get(p);
     else if (!strcmp(w, "STAT")) {
@@ -812,7 +951,7 @@ static void proto_line(void)
         out("OK bye");
         hang_after = 1;
     } else
-        err("what? (AUTH PUT RUN GET STAT BYE)");
+        err("what? (AUTH PUT INSTALL RUN GET STAT BYE)");
 }
 
 static void proto_byte(unsigned char c)

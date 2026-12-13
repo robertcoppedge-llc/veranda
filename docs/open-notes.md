@@ -143,3 +143,7 @@ a packet whose bytes stop short drops the session at once (see docs/wifi-phase3-
   three streams open at most (TOO_MANY_FILES), and a folder being made by one while the other changes into it races. Serialize per project (a lock
   while a PUT is open) or refuse a second PUT with ERR busy; reads (LIST, FETCH) can share, but a FETCH of a file being PUT should be refused.
 
+
+## Veranda Dev: drop the paired laptop address automatically (2026-12-13)
+
+Robert's ask: Dev pairs with the first laptop's IP and keeps it, so when DHCP moves the laptop (4.50 to 4.52 on 2026-12-13) Dev rejects it until the address is cleared by hand with L. Residential addresses are dynamic, so Dev must not keep a list of IPs. When the paired laptop can't reach it (for example a rejected connection from a new home address that gives the right token), Dev should drop the old address and re-pair, relying on the token. Not implemented; waits for Robert's go. (AI-assisted)

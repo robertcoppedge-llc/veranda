@@ -38,4 +38,4 @@ In WSL Ubuntu (no sudo needed):
 ## Veranda Dev and x16push (phase 3)
 - x16push.py / x16push.cmd: push a build to Veranda Dev and run it (see docs/wifi-x16push-howto.md and docs/wifi-phase3-notes.md section 4).
 - devsmoke.sh: the emulator smoke test (fake modem in server mode, testprg/vdtest.c); screenshots in D:\Vintage\tools\veranda\smoke\shots.
-
+- listsmoke.sh: the LIST, FETCH, DEL, RMDIR and two-big-files smoke test (docs/wifi-list-fetch.md, docs/wifi-phase3-notes.md section 6). APP=<dir> and PKG=<dir> pick another Dev and another package; LSDIR=<dir> puts its work (and the emulator card) elsewhere: a card on /mnt/d makes x16emu stall and lose UART bytes, use a Linux folder.

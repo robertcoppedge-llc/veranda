@@ -9,6 +9,9 @@ implementation permission: nothing below is built until Robert gives the go.
 |---|---|---|---|
 | dev-prg-limit | Robert, 2026-12-12 8:55 PM CST | OPEN (note only) | Veranda Dev's one-file limit of 38,657 bytes |
 | dev-self-install | found 2026-12-12 9:17 PM CST | OPEN (note only) | Veranda Dev cannot restart itself after it installs a new Veranda Dev |
+| remote-veranda | Robert, 2026-12-13 | OPEN (note only) | Using Veranda remotely from the PC: viewing and driving the desktop over the network |
+| wifi-status-icon | Robert, 2026-12-13 | OPEN (note only) | A Wi-Fi connected/disconnected icon in the status bar (SSID on hover, click opens the Wi-Fi config) |
+| dev-multi-connection | Robert, 2026-12-13 | OPEN (note only) | Veranda Dev accepting and managing more than one connection at a time |
 
 ## Veranda Dev's one-file limit of 38,657 bytes
 
@@ -78,3 +81,65 @@ on the X16, then Internet > Veranda Dev), which needs someone at the board. Noth
 writes START.REQ for itself and leaves to the desktop (hang up, ATZ, close the listener), so the desktop opens the new
 Veranda Dev; x16push waits for the greeting again and prints it (with sub=1) to confirm. A plain RESTART command
 (same path, no install) is the same few lines and also lets the laptop recover a Dev after a settings change.
+
+## Using Veranda remotely from the PC (remote viewing and driving of the desktop)
+
+**Status:** OPEN, note only. No implementation without Robert's go. Asked by Robert, 2026-12-13 about 1:00 AM CST.
+
+**The idea.** See the X16's Veranda desktop in a window on the PC, and drive it there with the PC's mouse and keyboard, over the
+network connection Veranda Dev already uses. Rough approaches, cheapest first:
+
+1. **Screenshots on request.** A small program (or a new Dev command) reads VERA's video RAM and the palette and sends them: 640x480 at 4 bits is
+   150 KB, 320x240 at 8 bits is 77 KB (tools/vram2png.py already turns a VRAM dump into a picture on the PC side). Dev's link measures about
+   1.9 KB/s to the X16 and the other way is similar, so a full picture takes a minute or more: fine for "show me the screen",
+   not for driving. Cost: small (days, mostly the VERA read loop and a PC viewer); no change to Veranda itself.
+2. **Changed areas only.** Compare with the last picture in a RAM bank, send the changed 8x8 tiles, packed (RLE or LZ). A desktop that sits still costs almost nothing, a
+   window opening costs 20 to 60 KB. Cost: medium (bank memory for a second copy, a diff loop on a 6502, about 10 to 30 s per big change).
+3. **Drawing commands instead of pixels** (what Veranda is asked to draw: rectangles, text, icons), as a remote display protocol. Small and fast, but needs
+   a hook in the kernel's drawing calls and a PC renderer with Veranda's fonts and icons: large, and it touches the kernel.
+4. **Input.** Keys and pointer moves from the PC need a way to put events into Veranda's input (a kernel call, or the key and
+   pointer vectors); the application API has no such call today. Cost: small to medium, in the kernel.
+5. **A faster link** (a higher baud rate than 57600, or a different transport) would help all of the above; the card's UART and Zimodem set the limit.
+
+**Cost summary.** Viewing only (1 or 2): a few days. Driving (2 plus 4): a week or more and a kernel change. Realistic use
+needs a link several times faster than today's. Push stays the rule: the X16 never polls; the PC asks for pictures.
+
+## A Wi-Fi icon in Veranda's status bar
+
+**Status:** OPEN, note only. No implementation without Robert's go. Asked by Robert, 2026-12-13 about 1:00 AM CST.
+
+**The idea.** The status bar at the top of the screen shows a Wi-Fi icon: connected or disconnected. Hovering over it shows the
+network name (SSID) it is connected to; clicking it opens the Wi-Fi configuration (Veranda Wi-Fi).
+
+**Notes for whoever builds it.** The state comes from the modem (Zimodem: ATW and ATI answer with the network and the address). The
+X16 does not poll by default, so the icon is refreshed at start, after Veranda Wi-Fi has joined or left a network, and when
+the icon is hovered or clicked, not on a timer. The modem is a serial device shared with whichever program has it open (Veranda
+Dev, Term, Update): the shell has to ask only when no program has it open, or keep the last answer. Check first whether Veranda's
+status bar has room, hover text (tooltips) and a click handler for an icon; if not, those are the real cost.
+
+## More than one connection at a time to Veranda Dev
+
+**Status:** OPEN, note only. No implementation without Robert's go. Asked by Robert, 2026-12-13 about 1:11 AM CST.
+
+**Today.** Dev serves one connection at a time: a second laptop connection is answered "ATH" (hung up) while one is open.
+The Veranda Dev window, x16push, Project X16's panel and its CLI therefore block each other, and a stuck session locked everybody out
+(the lock-up of 2026-12-12 night). Done in the PR that adds LIST and FETCH: a session that sends nothing for 90 seconds is dropped, and
+a packet whose bytes stop short drops the session at once (see docs/wifi-phase3-notes.md, section 6).
+
+**What the note covers (to decide):**
+
+- **Several sessions at once, or a queue.** A queue is much cheaper: the modem keeps the sockets, Dev serves one session and answers the others
+  "BUSY <n>" (or lets them wait without a greeting, up to their patience) and takes the next when the first ends. Real concurrency needs per-session
+  state (a receive buffer, a send buffer of 1.9 KB, a file handle, a path): the main RAM margin of Dev is about 690 bytes, so it means moving state to
+  RAM banks, and interleaving two sessions' packets through the one modem (each packet has the connection's id, ATC<id> picks the connection to send to).
+- **See and drop sessions:** a list in Dev's window (the laptop's address, what it is doing, how long) and a key to drop one; and a STAT-like
+  command to list sessions from the laptop, so Project X16 can say "someone else is connected".
+- **An idle timeout** (done: 90 s without data, and 2 s without the rest of a started packet; a transfer in progress never counts as idle).
+- **How many sockets Zimodem and the card can hold.** Zimodem keeps a table of connections (about 8 in the firmware's source, to be read from the version
+  on the card), and the ESP's TCP stack has its own limit (a few listening plus accepted sockets: 4 to 5 on an ESP8266, around 10 on an ESP32); the
+  card's firmware must be checked (ATI and a test with several x16push connections). Dev serves one, so even 3 would be enough for the app, the CLI and
+  x16push.
+- **Do PUTs into the same project need to be serialized?** Yes: two sessions writing the same file name replace each other (FOpen 'w' truncates), the DOS has
+  three streams open at most (TOO_MANY_FILES), and a folder being made by one while the other changes into it races. Serialize per project (a lock
+  while a PUT is open) or refuse a second PUT with ERR busy; reads (LIST, FETCH) can share, but a FETCH of a file being PUT should be refused.
+

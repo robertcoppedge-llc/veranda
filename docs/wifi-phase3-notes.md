@@ -155,3 +155,40 @@ The first install of Veranda Dev itself still needs Veranda Update (or the SD): 
 
 ### Start with Veranda: not built (Robert to decide)
 Veranda has two hooks: START.REQ (read once at each desktop start, deleted first) and AUTOSTART.cvt in the card's root (starts instead of the desktop). A START.REQ written by Dev would restart Dev after every Quit unless Quit deletes it, and a crash would restart it at every boot; the safe version is "Dev writes START.REQ while open and deletes it on Quit", which only brings Dev back after a reset or power cut while it was open. Not built; say if wanted.
+
+## 6. LIST and FETCH, the hang of the second big PUT, and the idle drop (2026-12-13)
+
+Protocol: docs/wifi-list-fetch.md (LIST and FETCH of any path on the card; pull=1 in the greeting). x16push --list PATH [-r] and
+--get REMOTE [LOCAL] [-r] use it. Smoke test: tools/wifi/listsmoke.sh (x16emu): lists compared with the emulator's card (exact sizes, any folder,
+"/" and below /DEV), files from 0 bytes to 114,590 fetched and compared, a name with a space (/VERANDA/APPS/Internet/Veranda Dev.cvt),
+a whole folder fetched, 32 malformed or escaping paths refused (the session goes on, the card unchanged), a push after all of it, and the two big
+files of the hang below in one session. (AI-assisted.)
+
+**The code does not fit below $8800, so it is in an overlay.** Dev's main RAM ($0801 to $85FF with the 512-byte stack) had 380 bytes left. LIST, FETCH and INSTALL are
+now in overlay 1 (app.hdr: overlays = banked, SDK cfg/app-c-ovl.cfg, "#pragma code-name OVERLAY1"); tick maps it (RAMBANK) before it calls them. The
+Dev .cvt grew from 27,232 to 32,065 bytes; main RAM has about 408 bytes left.
+
+**DEL and RMDIR** (del=1 in the greeting; Robert, 2026-12-13): DEL <path> deletes a file, RMDIR <path> removes an empty folder, answer OK or ERR <why>. Any absolute card path as LIST takes, but never "/" and /DEV itself (del_ok, one line to change). Both check the thing is there and is the right kind first (DEL of a folder: ERR a folder: use RMDIR) and check afterwards that it is gone; RMDIR leaves a folder with anything in it to the DOS, which refuses. x16push --del PATH ... and --rmdir PATH ...
+
+**What the overlay may not hold:** the DOS does not take a name that sits in an overlay's bank ($A000 up). A FETCH that reopened the file by a name kept there got "read error 2" and closed the line; names for the DOS (the "/" of ChDir, the file's name) now stay in main RAM (sroot, INSTALL's iname buffer reused). Strings that only the CPU reads are in the overlay (OVL1RO).
+
+**FETCH reads the file twice** (CRC-32 first, as the wire spec wants it before the bytes), and the second pass reopens the file: FSeek to 0 returns an error in x16emu.
+
+**The hang (found in x16emu, 2026-12-13).** A PUT of two big files in one session (114,590 and 150,000 bytes, as TETRADS INGAME1 and INGAME2): the second one
+timed out, and Dev never answered again. In the emulator the state was pst=1 (a packet's payload coming), pwant=254, plen=248: six bytes of a
+packet never arrived. The UART's overrun flag was set (Dev's window now says "A packet came short (lost 0, overruns 1)"): the bytes were lost
+in the chip's 16-byte FIFO, not in Dev's ring. The old Dev waited for those bytes for ever, and it only sends an XON (the packet pull) when no packet is coming. So the
+modem waited for an XON and Dev waited for bytes: that is the lock-up, and "TCP accepts but closes with no greeting" follows (the modem takes the connection, Dev never
+says CONNECT). The old Dev got out of it only when the modem's NO CARRIER text happened to fill the packet.
+Fixed: a packet that stops for 2 seconds drops the session at once (the part of the file is deleted, the modem hung up, Dev ready for the next one);
+a session that sends nothing for 90 seconds is dropped too (a transfer, a verification or a listing in progress is not idle); x16push sends the
+file again (3 tries).
+**Why bytes were lost in the emulator:** the emulator's card folder was on a Windows drive seen from WSL (/mnt/d), whose writes stall the emulator for a moment, and a stalled
+emulator lets the UART overrun. With the card folder on the Linux disk (listsmoke.sh: LSDIR=/tmp/...) two big files go through with 0 overruns. So the emulator
+overruns were a test artefact, but the lock-up they exposed was real. What stopped the real board's polling is not proven: Veranda polls the UART 16 times a frame (every 1 ms; 11 bytes at 115200 baud, 6 at 57600 baud), so
+anything that holds interrupts off for more than 1 or 2 ms (an SD write, the Wi-Fi card's burst) loses bytes. If it happens on the board again, the counts in the message say so, and
+the session now ends instead of locking up.
+**Screen saver.** Veranda's screen saver and blanking (blankDelay, 600 s by default) go on without input from the X16's own keys and pointer, and a push
+gives none. The program goes on while the saver shows, so it is not the cause of the stall seen in the emulator, but Dev now sets blankDelay to 0
+while a laptop is connected and puts the old value back when the session ends or Dev quits.
+

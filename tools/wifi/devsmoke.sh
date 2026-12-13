@@ -13,7 +13,7 @@ REPO=$(cd "$(dirname "$0")/../.." && pwd)
 EMU=$HOME/ci-tools/x16modem/x16emu
 ROM=/mnt/d/Vintage/tools/x16emu/linux-x86_64-r49/rom.bin
 SDK=$HOME/veranda-build/work/sdk
-PKG=$REPO/build/wsl-dist
+PKG=${PKG:-$REPO/build/wsl-dist}
 SHOTS=/mnt/d/Vintage/tools/veranda/smoke/shots
 export PATH="$HOME/venv-veranda/bin:$HOME/ci-tools/cc65/bin:/usr/local/bin:/usr/bin:/bin"
 export CC65_HOME=$HOME/ci-tools/cc65 LD_LIBRARY_PATH=$HOME/sdl2/lib SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy

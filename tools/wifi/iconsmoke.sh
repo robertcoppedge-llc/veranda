@@ -66,7 +66,7 @@ run() {
 	mkdir -p "$D/fs/VERANDA/.SYSTEM"
 	if [ "$tst" = tst ]; then
 		echo x > "$D/fs/VERANDA/.SYSTEM/ICON.TST"
-	else
+	elif [ "$tst" != stay ]; then
 		# the shell exits through the emulator once the icon is up, which
 		# is what writes dump.bin (a signal does not). A byte, so the
 		# directory entry is a real file.
@@ -88,6 +88,8 @@ run() {
 		sleep 0.5
 		if [ "$tst" = tst ]; then
 			grep -q "VERANDA WIFI RUNNING" "$D/console.txt" && break
+		elif [ "$tst" = stay ]; then
+			grep -q "WIFI ICON NOW JOINED" "$D/console.txt" && break
 		else
 			grep -q "WIFI ICON AT " "$D/console.txt" && break
 		fi
@@ -108,7 +110,7 @@ run() {
 	else
 		echo "iconsmoke: $name: no dump"
 		# the click run stays up to launch the app, so it has no dump
-		if [ "$name" != click ]; then
+		if [ "$name" != click ] && [ "$name" != later ]; then
 			fail=1
 		fi
 	fi
@@ -120,6 +122,7 @@ run down "" notst uart
 run saved --saved-down notst uart
 run none "" notst nouart
 run click --joined tst uart
+run later "--join-after 8" stay uart
 
 check() {
 	local name="$1" want="$2"
@@ -139,11 +142,14 @@ check joined "WIFI ICON JOINED Pringles"
 check down "WIFI ICON DOWN"
 check saved "WIFI ICON DOWN"
 check none "WIFI ICON NONE"
+check later "WIFI ICON DOWN"
 grep -q "WIFI ICON JOINED" /tmp/iconsmoke/down/console.txt && { echo "iconsmoke: FAIL down: reported joined"; fail=1; }
 grep -q "WIFI ICON JOINED" /tmp/iconsmoke/saved/console.txt && { echo "iconsmoke: FAIL saved: reported joined"; fail=1; }
 grep -q "WIFI ICON HOVER Pringles" /tmp/iconsmoke/click/console.txt || { echo "iconsmoke: FAIL click: no hover name"; fail=1; }
 grep -q "WIFI ICON CLICK" /tmp/iconsmoke/click/console.txt || { echo "iconsmoke: FAIL click: the icon did not open"; fail=1; }
 grep -q "VERANDA WIFI RUNNING" /tmp/iconsmoke/click/console.txt || { echo "iconsmoke: FAIL click: Veranda Wi-Fi did not start"; fail=1; }
+grep -q "WIFI ICON DOWN" /tmp/iconsmoke/later/console.txt || { echo "iconsmoke: FAIL later: did not start down"; fail=1; }
+grep -q "WIFI ICON NOW JOINED Pringles" /tmp/iconsmoke/later/console.txt || { echo "iconsmoke: FAIL later: the icon did not follow the join"; fail=1; }
 
 bj=$(icon_bits "$(cat /tmp/iconsmoke/joined/dump)" "$(cat /tmp/iconsmoke/joined/x)")
 bd=$(icon_bits "$(cat /tmp/iconsmoke/down/dump)" "$(cat /tmp/iconsmoke/down/x)")

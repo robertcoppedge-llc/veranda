@@ -13,7 +13,7 @@
 .include "veranda.inc"
 
 .importzp ptr1
-.export _wifi_rx, _wifi_src, _wifiX, _wifiBtn
+.export _wifi_rx, _wifi_tick, _wifi_src, _wifiX, _wifiBtn
 
 .segment "BSS"
 
@@ -65,6 +65,12 @@ _wifi_rx:
 	ldx #0
 	rts
 
+; unsigned char wifi_tick(void): the jiffy, so the desktop can ask again later
+_wifi_tick:
+	jsr $FFDE
+	ldx #0
+	rts
+
 ; 1 if the scratch register at $9FE7 answers
 WxProbe:	lda #$55
 	ldy #7
@@ -85,7 +91,7 @@ WxProbe:	lda #$55
 @yes:	lda #1
 	rts
 
-; a = the divisor. wxLen = the bytes stored
+; a = the divisor. wxLen = the bytes stored. Waits out the answer.
 WxAsk:	sta wxDv
 	stz wxLen
 	sei                     ; the divisor only: the jiffies need the interrupt

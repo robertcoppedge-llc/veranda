@@ -331,6 +331,7 @@ def main():
     a.add_argument('--joined', action='store_true', help='start joined to Pringles (as a card that saved it)')
     a.add_argument('--dial', action='append', default=[], help='HOST:PORT=HPORT: let the X16 dial HOST:PORT, connected to 127.0.0.1:HPORT here')
     a.add_argument('--saved-down', action='store_true', help='start with Pringles saved but not connected (the modem still connecting after power-on: ATC joins it)')
+    a.add_argument('--join-after', type=float, default=0, help='seconds after the client connects, join Pringles on our own (the icon should follow)')
     o = a.parse_args()
     logf = open(o.log, 'a') if o.log else None
     srv = socket.socket()
@@ -350,6 +351,7 @@ def main():
         h, _, p = a1.rpartition(':')
         sv.dial[(h, int(p))] = ('127.0.0.1', int(a2))
     m.log('client connected')
+    join_at = time.time() + o.join_after if o.join_after else 0
 
     def send():
         if m.out:
@@ -358,6 +360,10 @@ def main():
     m.flush_now = send
     buf = b''
     while True:
+        if join_at and time.time() >= join_at and not m.joined:
+            m.ssid, m.pw, m.joined = 'Pringles', 'crunchy123', True
+            m.log("LINK UP 'Pringles'")
+            join_at = 0
         r, _, _ = select.select([c] + sv.socks(), [], [], 0.05)
         for s in r:
             if s is not c:

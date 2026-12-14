@@ -4,7 +4,9 @@ and optionally run it there and bring back its RESULT.TXT.
 
     x16push [host] <project-dir | files ...> [--run [FILE.PRG]] [--fetch-result] [--project NAME]
             [--token TOKEN] [--port 6464] [--timeout 180] [--out DIR] [--skip-invalid]
-    x16push [host] --install "Veranda Dev.cvt" [--to VERANDA/APPS/Internet]     (install .cvt files)
+    x16push [host] --install "Veranda Dev.cvt" [--to VERANDA/APPS/Internet]     (install .cvt files;
+            installing Veranda Dev itself makes the desktop open the new one, and this waits for it)
+    x16push [host] --restart                                                 (the desktop opens Veranda Dev again)
     x16push --find                                                               (print the X16's address)
     x16push [host] --list /PATH [-r]                  (list a folder of the X16's card: any folder)
     x16push [host] --get /PATH/FILE [LOCAL] [-r]      (fetch a file, or with -r a whole folder, from any place on the card)
@@ -338,6 +340,32 @@ def install(k, path, to, bad_crc=False):
           % (dest, len(data), crc, time.time() - t))
 
 
+def own_dev(path, to):
+    dest = to.strip('/\\').replace('\\', '/').strip('/')
+    return os.path.basename(path) == 'Veranda Dev.cvt' and dest == 'VERANDA/APPS/Internet'
+
+
+def come_back(host, port, token):
+    """after RESTART, or an install of Veranda Dev itself: the desktop opens the new one"""
+    time.sleep(2)
+    last = 'it did not answer'
+    for _n in range(12):
+        try:
+            k, hello = connect(host, port, token, quiet=True, tries=1)
+        except (OSError, ConnectionError, Refused) as ex:
+            last = str(ex)
+            time.sleep(2.5)
+            continue
+        print('x16push: Veranda Dev opened again (%s)' % ' '.join('%s=%s' % i for i in sorted(hello.items())))
+        try:
+            k.send('BYE')
+        finally:
+            k.close()
+        return 0
+    print('x16push: Veranda Dev did not come back: %s' % last, file=sys.stderr)
+    return 1
+
+
 BADCHARS = set('\\:*?"=,@$')
 
 
@@ -583,6 +611,7 @@ def main(argv=None):
     a.add_argument('--rmdir', nargs='+', metavar='PATH', help="remove empty folders on the X16's card (any path but / and /DEV)")
     a.add_argument('-r', '--recursive', action='store_true', help='with --list: the folders under it too; with --get: a whole folder')
     a.add_argument('--install', action='store_true', help='the files are .cvt programs to install on the X16')
+    a.add_argument('--restart', action='store_true', help='ask Veranda Dev to leave so the desktop opens it again')
     a.add_argument('--to', default='VERANDA/APPS/Internet', help='(--install) the folder on the card')
     a.add_argument('--no-size-check', action='store_true', help=argparse.SUPPRESS)  # (tests: let the X16 refuse)
     a.add_argument('--bad-crc', action='store_true', help=argparse.SUPPRESS)        # (tests: a wrong CRC-32)
@@ -610,6 +639,29 @@ def main(argv=None):
         return 0
     if o.list is not None or o.get or o.delete or o.rmdir:
         return remote_cmd(o, host, cfg)
+    if o.restart and not args:
+        token = o.token or os.environ.get('X16PUSH_TOKEN') or cfg.get('token')
+        if not token:
+            print('x16push: give the token Veranda Dev shows (--token XXXXXX); it is kept for next time', file=sys.stderr)
+            return 1
+        try:
+            k, _hello = connect(host, o.port, token)
+            k.ask('RESTART')
+        except Refused as e:
+            print('x16push: refused: %s' % e, file=sys.stderr)
+            return 2
+        except (OSError, ConnectionError) as e:
+            print('x16push: %s' % e, file=sys.stderr)
+            return 1
+        finally:
+            try:
+                k.close()
+            except UnboundLocalError:
+                pass
+        if o.token and cfg.get('token') != o.token:
+            cfg['token'] = o.token
+            save_cfg(cfg)
+        return come_back(host, o.port, token)
     if not args:
         print('x16push: nothing to push', file=sys.stderr)
         return 1
@@ -672,8 +724,13 @@ def main(argv=None):
             save_cfg(cfg)
         try:
             if o.install:
-                for f, _rel in files:
+                own = [t for t in files if own_dev(t[0], o.to)]
+                rest = [t for t in files if t not in own]
+                for f, _rel in rest + own:
                     install(k, f, o.to, bad_crc=o.bad_crc)
+                if own:
+                    k.close()
+                    return come_back(host, o.port, token)
                 k.send('BYE')
             else:
                 t0 = time.time()

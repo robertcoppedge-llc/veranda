@@ -93,6 +93,15 @@ for run in listening:1 push:99; do
 		[ $rci3 = 2 ] && grep -q "crc" "$D/inst3.txt" && cmp -s "$IDIR/Test App.cvt" "$D/second.cvt" || { echo "devsmoke: FAIL a wrong CRC-32 was not refused with the old file kept ($rci3)"; fail=1; }
 		[ $rci4 = 2 ] && [ $rci5 = 2 ] || { echo "devsmoke: FAIL install into .SYSTEM or .. was not refused ($rci4 $rci5)"; fail=1; }
 		ls "$IDIR" | grep -q 'DEVIN\|BAK' && { echo "devsmoke: FAIL a temporary file was left: $(ls "$IDIR" | grep 'DEVIN\|BAK')"; fail=1; }
+		# installing Veranda Dev itself, and RESTART: the desktop opens the new copy
+		$PY --install "$D/b/Veranda Dev.cvt" > "$D/inst-self.txt" 2>&1; rcs=$?
+		sleep 1
+		$PY --restart > "$D/restart.txt" 2>&1; rcr=$?
+		sleep 1
+		for f in inst-self restart; do sed "s/^/    $f: /" "$D/$f.txt"; done
+		[ $rcs = 0 ] && grep -q "opened again" "$D/inst-self.txt" && grep -q "sub=1" "$D/inst-self.txt" || { echo "devsmoke: FAIL installing Veranda Dev did not open the new one ($rcs)"; fail=1; }
+		[ $rcr = 0 ] && grep -q "opened again" "$D/restart.txt" && grep -q "sub=1" "$D/restart.txt" || { echo "devsmoke: FAIL RESTART did not open Veranda Dev again ($rcr)"; fail=1; }
+		[ "$(grep -ac 'VDEV RESTART' "$D/console.txt")" -ge 2 ] || { echo "devsmoke: FAIL the desktop was not asked to open Veranda Dev again"; fail=1; }
 		unset X16PUSH_CFG
 		HOME=$D $P "$D/VDTEST.PRG" --token $TOKEN --run --fetch-result --timeout 150 > "$D/push.txt" 2>&1; rc4=$?
 		for f in push-wrongtoken push-big push-big-local push; do sed "s/^/    $f: /" "$D/$f.txt"; done

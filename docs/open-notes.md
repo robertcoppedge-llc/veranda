@@ -18,7 +18,6 @@ implementation permission: nothing below is built until Robert gives the go.
 | ID | Source | Status | Note |
 |---|---|---|---|
 | dev-prg-limit | Robert, 2026-12-12 8:55 PM CST | OPEN (note only) | Veranda Dev's one-file limit of 38,657 bytes |
-| dev-self-install | found 2026-12-12 9:17 PM CST | OPEN (note only) | Veranda Dev cannot restart itself after it installs a new Veranda Dev |
 | remote-veranda | Robert, 2026-12-13 | OPEN (note only) | Using Veranda remotely from the PC: viewing and driving the desktop over the network |
 | dev-multi-connection | Robert, 2026-12-13 | OPEN (note only) | Veranda Dev accepting and managing more than one connection at a time |
 | launcher-cold-start | Robert, 2026-12-13 | OPEN (stopgap in place) | PRGs that cold-start BASIC never reach Veranda's return lines (shell/prg.c) |
@@ -76,20 +75,6 @@ network connection Veranda Dev already uses. Rough approaches, cheapest first:
 
 **Cost summary.** Viewing only (1 or 2): a few days. Driving (2 plus 4): a week or more and a kernel change. Realistic use
 needs a link several times faster than today's. Push stays the rule: the X16 never polls; the PC asks for pictures.
-
-### Veranda Dev cannot restart itself after it installs a new Veranda Dev
-
-**Status:** OPEN, note only. Found 2026-12-12 9:17 PM CST on the real board (192.168.4.49).
-
-**The gap.** x16push --install put the new Veranda Dev.cvt (27,232 bytes, sub=1, CRC-32 72b53a78) into VERANDA/APPS/Internet,
-checked on the card, but the Dev that did the install is still the old one in RAM: its greeting afterwards is still
-"VDEV1 last=- result=0" with no sub=1. The new file only runs once Veranda Dev is closed and opened again by hand (Q
-on the X16, then Internet > Veranda Dev), which needs someone at the board. Nothing was worked around.
-
-**Proposed fix (small).** When an INSTALL replaces Veranda Dev.cvt itself, Dev answers OK, then does what it does after RUN:
-writes START.REQ for itself and leaves to the desktop (hang up, ATZ, close the listener), so the desktop opens the new
-Veranda Dev; x16push waits for the greeting again and prints it (with sub=1) to confirm. A plain RESTART command
-(same path, no install) is the same few lines and also lets the laptop recover a Dev after a settings change.
 
 ### Veranda Dev's one-file limit of 38,657 bytes
 

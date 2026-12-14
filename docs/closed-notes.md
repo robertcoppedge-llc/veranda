@@ -2,6 +2,22 @@
 
 These are notes that were addressed (done, fixed, or dropped) and moved out of [open-notes.md](open-notes.md) on 2026-12-13. Original wording and dates are kept. Nothing here is a to-do.
 
+## Veranda Dev cannot restart itself after it installs a new Veranda Dev
+
+Addressed 2026-12-14 in PR #7 (https://github.com/robertcoppedge-llc/veranda/pull/7).
+
+**Status:** OPEN, note only. Found 2026-12-12 9:17 PM CST on the real board (192.168.4.49).
+
+**The gap.** x16push --install put the new Veranda Dev.cvt (27,232 bytes, sub=1, CRC-32 72b53a78) into VERANDA/APPS/Internet,
+checked on the card, but the Dev that did the install is still the old one in RAM: its greeting afterwards is still
+"VDEV1 last=- result=0" with no sub=1. The new file only runs once Veranda Dev is closed and opened again by hand (Q
+on the X16, then Internet > Veranda Dev), which needs someone at the board. Nothing was worked around.
+
+**Proposed fix (small).** When an INSTALL replaces Veranda Dev.cvt itself, Dev answers OK, then does what it does after RUN:
+writes START.REQ for itself and leaves to the desktop (hang up, ATZ, close the listener), so the desktop opens the new
+Veranda Dev; x16push waits for the greeting again and prints it (with sub=1) to confirm. A plain RESTART command
+(same path, no install) is the same few lines and also lets the laptop recover a Dev after a settings change.
+
 ## Veranda Dev: drop the paired laptop address automatically (2026-12-13)
 
 Addressed 2026-12-14 in PR #6 (https://github.com/robertcoppedge-llc/veranda/pull/6).

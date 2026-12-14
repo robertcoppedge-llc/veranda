@@ -2,6 +2,14 @@
 
 These are notes that were addressed (done, fixed, or dropped) and moved out of [open-notes.md](open-notes.md) on 2026-12-13. Original wording and dates are kept. Nothing here is a to-do.
 
+## Veranda Dev: drop the paired laptop address automatically (2026-12-13)
+
+Addressed 2026-12-14 in PR #6 (https://github.com/robertcoppedge-llc/veranda/pull/6).
+
+Robert's ask: Dev pairs with the first laptop's IP and keeps it, so when DHCP moves the laptop (4.50 to 4.52 on 2026-12-13) Dev rejects it until the address is cleared by hand with L. Residential addresses are dynamic, so Dev must not keep a list of IPs. When the paired laptop can't reach it (for example a rejected connection from a new home address that gives the right token), Dev should drop the old address and re-pair, relying on the token. Not implemented; waits for Robert's go. (AI-assisted)
+
+**Robert's follow-up (t1271u, 2026-12-13):** the machine should drop IP addresses automatically if it can't reconnect. Don't keep a list of IPs, since most residential internet has dynamic IPs. In practice: Dev drops the paired address on its own when that laptop can't reach it, and re-pairs on the token.
+
 ## A Wi-Fi icon in Veranda's status bar
 
 Addressed 2026-12-14 in PR #4 (https://github.com/robertcoppedge-llc/veranda/pull/4).

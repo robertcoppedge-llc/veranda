@@ -211,8 +211,8 @@ void win_open(unsigned char w);                   /* opened (its path read) and 
 void win_close(unsigned char w);
 void win_press(void);
 void win_idle(void);
-void wifi_boot(void);                             /* the menu bar's Wi-Fi icon: ask the modem once */
-void wifi_idle(unsigned char quiet);              /* hover, the name, a click (quiet: a drag) */
+void wifi_boot(void);                             /* the menu bar's Wi-Fi icon: ask the modem */
+void wifi_idle(unsigned char quiet);              /* hover, the name, a click, a later join or drop */
 void win_unpin(void);
 void win_behind(unsigned char w);                 /* its title band: gone behind */
 const char *chrome_place(unsigned char i);        /* chrome.c: a place's folder */

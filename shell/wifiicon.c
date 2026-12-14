@@ -1,8 +1,10 @@
 /* Veranda shell: the menu bar's Wi-Fi icon.
    The kernel records where it sits (one card left of the speaker). This
-   draws it, asks the modem (ATI) when the desktop starts, when the
-   pointer comes onto it, and when it is clicked: not on a timer, and
-   only while the desktop has the machine, so a program that has the
+   draws it, and asks the modem (ATI) when the desktop starts, when the
+   pointer comes onto it, when it is clicked, and again while the desktop
+   is up so a join or a drop (at start, or from something else later)
+   changes the picture. That later check is about once a second and a half,
+   and only while the desktop has the machine, so a program that has the
    modem open is left alone. The name is a small label under the icon.
    ICON.TST in the system data folder is the smoke test: the pointer
    goes onto the icon, then the button. */
@@ -22,10 +24,12 @@ extern unsigned int wifiX;
 extern unsigned char wifiBtn;
 void wifi_src(void);
 unsigned int __fastcall__ wifi_rx(unsigned char *buf);
+unsigned char wifi_tick(void);
 unsigned char shell_startapp(const char *dir);
 
 static void tip_hide(void);
-static unsigned char hot, tipOn, drove, link, held, up;
+static void tip_show(unsigned int ix, const char *s);
+static unsigned char hot, tipOn, drove, link, held, up, lastTick;
 static unsigned int tipL, tipT, tipR, tipB, atx;
 static unsigned char raw[192];
 
@@ -67,8 +71,6 @@ static void paint(unsigned char st, unsigned int x)
     unsigned char i;
     const unsigned char *p;
     if (!x || x >= screenWidth)
-        return;
-    if (st == up && x == atx)
         return;
     dispBufferOn = (unsigned char)(ST_WR_FORE | ST_WR_BACK);
     if (atx && up != 0xff && atx != x) {
@@ -125,12 +127,11 @@ static unsigned char parse(char *ssid)
     return saw ? st : 2;
 }
 
-/* 1 joined, 0 not, 2 no answer. The kernel keeps joined or not, and the name. */
-static unsigned char ask(char *ssid)
+/* 1 joined, 0 not, 2 no answer. n is wifi_rx's: high byte $FF, or a short
+   count, means no answer. The kernel keeps joined or not, and the name. */
+static unsigned char settle(unsigned int n, char *ssid)
 {
-    unsigned int n;
     unsigned char st, b[36];
-    n = wifi_rx(raw);
     if ((n >> 8) == 0xFF || (unsigned char)n < 8) {
         ssid[0] = 0;
         st = 2;
@@ -145,6 +146,51 @@ static unsigned char ask(char *ssid)
         strcpy((char *)b + 2, ssid);
     SysPrefs(SP_WIFI, b);
     return st;
+}
+
+static unsigned char ask(char *ssid)
+{
+    return settle(wifi_rx(raw), ssid);
+}
+
+/* where the icon sits, from the kernel */
+static unsigned int place(void)
+{
+    unsigned char b[40];
+    b[0] = 1;
+    SysPrefs(SP_WIFI, b);
+    return b[1] | (unsigned int)b[2] << 8;
+}
+
+/* the picture follows st. force: draw even when it already shows that. */
+static void show(unsigned char st, unsigned char force)
+{
+    unsigned int x = place();
+    if (force)
+        up = 0xFF;
+    link = st == 1;
+    paint(st, x);
+}
+
+/* a later answer says something else than the picture: draw it, and say so */
+static void follow(unsigned char st, const char *ssid)
+{
+    const char *tip;
+    if ((st == 1) == (up == 1) && up != 0xFF)
+        return;
+    show(st, 0);
+    if (st == 1) {
+        strcpy(msg, "WIFI ICON NOW JOINED ");
+        strcat(msg, ssid);
+    } else if (st == 2)
+        strcpy(msg, "WIFI ICON NOW NONE");
+    else
+        strcpy(msg, "WIFI ICON NOW DOWN");
+    LogText(msg);
+    if (!hot)
+        return;
+    tip = st == 1 ? ssid : st == 2 ? "No modem" : "Not connected";
+    tip_show(place(), tip);
 }
 
 static void tip_hide(void)
@@ -232,6 +278,7 @@ void wifi_boot(void)
 {
     char ssid[33];
     report(ask(ssid), ssid);
+    lastTick = wifi_tick();
     /* the icon smoke's DUMP.TST: leave, so x16emu writes dump.bin
        (the two reads are the emulator's signature; hardware has neither) */
     if (mark("DUMP.TST") &&
@@ -242,9 +289,23 @@ void wifi_boot(void)
     }
 }
 
+/* while the desktop is up, ask again so a join or a drop changes the picture.
+   Not every pass: about once a second and a half, and not during a drag
+   or an open menu. */
+static void later(unsigned char quiet)
+{
+    char ssid[33];
+    if (quiet || menuNumber)
+        return;
+    if ((unsigned char)(wifi_tick() - lastTick) < 90)
+        return;
+    lastTick = wifi_tick();
+    follow(ask(ssid), ssid);
+}
+
 void wifi_idle(unsigned char quiet)
 {
-    unsigned char b[40], st;
+    unsigned char st;
     unsigned int x;
     char ssid[33];
     const char *tip;
@@ -253,10 +314,9 @@ void wifi_idle(unsigned char quiet)
         launch();
         return;
     }
-    b[0] = 1;
-    SysPrefs(SP_WIFI, b);
-    x = b[1] | (unsigned int)b[2] << 8;
-    paint(link, x);
+    x = place();
+    if (up != 0xFF)
+        paint(up, x);
     if ((mouseButtons & 1) && !held && x && mouseYPosW < 16 &&
         mouseXPos >= x && mouseXPos < x + 16) {
         held = 1;
@@ -269,31 +329,31 @@ void wifi_idle(unsigned char quiet)
             hot = 0;
             tip_hide();
         }
+        later(quiet);
         return;
     }
-    b[0] = 1;
-    SysPrefs(SP_WIFI, b);
-    x = b[1] | (unsigned int)b[2] << 8;
     if (!x || mouseXPos < x || mouseXPos >= x + 16) {
         if (hot) {
             hot = 0;
             tip_hide();
         }
+        later(quiet);
         return;
     }
-    if (hot)
-        return;
-    hot = 1;
-    st = ask(ssid);
-    link = st == 1;
-    paint(st, x);
-    tip = st == 1 ? ssid : st == 2 ? "No modem" : "Not connected";
-    tip_show(x, tip);
-    strcpy(msg, "WIFI ICON HOVER ");
-    strcat(msg, tip);
-    LogText(msg);
-    if (mouseSource && !drove) {
-        drove = 1;
-        wifiBtn = 1;
+    if (!hot) {
+        hot = 1;
+        st = ask(ssid);
+        lastTick = wifi_tick();
+        show(st, 1);
+        tip = st == 1 ? ssid : st == 2 ? "No modem" : "Not connected";
+        tip_show(x, tip);
+        strcpy(msg, "WIFI ICON HOVER ");
+        strcat(msg, tip);
+        LogText(msg);
+        if (mouseSource && !drove) {
+            drove = 1;
+            wifiBtn = 1;
+        }
     }
+    later(quiet);
 }

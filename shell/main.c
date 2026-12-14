@@ -46,7 +46,7 @@ unsigned char shell_start(unsigned char opts, const char *doc, const char *dir);
 
 struct win wins[NWIN];
 unsigned char front = 0xFF;
-unsigned char bIcons, bDesk, bTiles, bWin, bView, bDir, bFiles, bPrint, bMouse, bOps, bChrome, bBars, bTile, bWall, bDock, bLook3, bIc2, bPrg, bMenu;
+unsigned char bIcons, bDesk, bTiles, bWin, bView, bDir, bFiles, bPrint, bMouse, bOps, bChrome, bBars, bTile, bWall, bDock, bLook3, bIc2, bPrg, bMenu, bWifi;
 unsigned char pmPool[PM_POOL];             /* (V510, progs.c) the Veranda menu's list open: its table, its texts */
 unsigned char pmOk, pmRec;                 /* (progs.c) the categories read (bits), the recent items read */
 unsigned char wallMode = W_PATTERN, wallBank, guiOn;
@@ -1719,6 +1719,7 @@ int main(void)
     bIc2 = ovl(16);             /* (V165: records 13-15 are look3.c's libraries) */
     bPrg = ovl(17);             /* (V197) */
     bMenu = ovl(19);            /* (V510; record 18 is icons, V492) */
+    bWifi = ovl(20);            /* the menu bar's Wi-Fi icon */
     bDock = bTile;              /* (the dock is in the tiles' overlay: V83) */
     appBank = bWin;
     RAMBANK = bWin;
@@ -1791,6 +1792,7 @@ int main(void)
     otherPressVec = VR_FN(press);
     appMain = VR_FN(idle);
     keyVector = VR_FN(key);
+    XCALL(bWifi, wifi_boot, FV)();    /* the menu bar's Wi-Fi icon, from the modem */
     if (part)
         play_start(part);
     BM('l');

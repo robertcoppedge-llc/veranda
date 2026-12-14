@@ -42,7 +42,7 @@
 .import KeepLeft
 
 .export Look
-.import kMenuRect, kPrefs, sysFont, FontSel, k_UseFont, kSndReq
+.import kMenuRect, kPrefs, sysFont, FontSel, k_UseFont, kSndReq, WifiBar
 .global S_k_UseSystemFont, S_k_SysPrefs, S_k_WHorizontalLine, S_k_WPutString, S_k_GetCharWidth
 
 mTop    = kMenuRect
@@ -346,7 +346,7 @@ LookClock:
 	LoadB tOn, $80
 Clock:	jsr Lend
 	jsr Clk
-	jmp Lback
+	jmp WifiAt              ; the icon, 16 pixels left of the speaker
 
 ; LOW's bytes kept, and put back
 Lend:	ldx #KEEP - 1
@@ -675,6 +675,17 @@ Muted:	.byte $80 + 30
 ; clock" into buf (in LATE, after the variables: CODE ends a few bytes
 ; before the UI font's page)
 .segment "LATE"
+
+; cLeft, cTop, cX, sX (8 bytes from cLeft) across to bank P's WifiBar.
+; This is the gap before the way back from BASIC (RBIMG at $BC00).
+WifiAt:	ldx #7
+@c:	lda cLeft,x
+	sta kTmp,x
+	dex
+	bpl @c
+	ldx #0
+	FARCALL WifiBar
+	jmp Lback
 
 ;---------------------------------------------------------------
 ; LK_ITEM (V146, Sunroom's menus: bank U's Put for a list in the Veranda

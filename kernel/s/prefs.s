@@ -43,7 +43,7 @@
 .include "kernel.inc"
 
 .export k_SysPrefs, SysLoad, AlarmCheck, prBlock, prMode, deskPath
-.import BarDesk
+.import BarDesk, WifiBar
 .import kPrefs, kSndAtt, kKeyAct, ClockRead, DefColors, k_BankCopy, kBankBase, kSaver, kSavCfg
 
 ARMED   = ALARM_ARMED
@@ -136,6 +136,8 @@ k_SysPrefs:
 	bra @ok
 @bad:	cmp #SP_BAR             ; (V120: the kernel's own, bank T)
 	beq @bar
+	cmp #SP_WIFI            ; the menu bar's Wi-Fi place (bank P's WifiBar)
+	beq @wifi
 	cmp #PREFS_PREVIEW      ; (V350) r0's saver, a second after the last input
 	bne @inv                ; (bank G2's Idle; a preview's: bit 3)
 	ldy #PREFS_SAVER
@@ -149,6 +151,10 @@ k_SysPrefs:
 @inv:	ldx #INV_RECORD
 	rts
 @bar:	jmp BarDesk
+@wifi:	ldx #5                  ; store or report (WifiBar)
+	FARCALL WifiBar
+	ldx #0
+	rts
 
 ; deskPath into bank S's pristine copy (a crash copies the banks back from
 ; it: V50); r0-r3 kept

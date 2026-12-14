@@ -179,13 +179,19 @@ void shell_redraw(void);                          /* the front window's contents
 void shell_go(const char *dir, const char *name, unsigned char open);
 void shell_open(unsigned char w, unsigned char idx);  /* a double click on an entry */
 unsigned char prg_run(unsigned char w);           /* prg.c: a plain .PRG run in BASIC, Veranda kept (V197); 0: not one */
+void prg_mkdir(void);                             /* wifiicon.c: a new folder in the front window */
+void prg_pin(void);                               /* wifiicon.c: pin the selected application or PRG */
+void prg_pin_start(unsigned char p);              /* wifiicon.c: start pin p */
+void prg_cold_arm(const char *dir);               /* wifiicon.c: return AUTOBOOT for a cold start */
+void prg_cold_back(void);                         /* wifiicon.c: put the folder's AUTOBOOT back */
+void prg_wrap(void);                              /* wifiicon.c: append the Run name onto msg */
 void prg_log(void);                               /* prg.c: (gates) the windows the shell kept, logged */
 unsigned char ic3_ext(unsigned char w, unsigned char kind);  /* prg.c: a plain file's icon by its extension (V207) */
 unsigned int ic3_lib(const char *k);              /* prg.c: key k in the colour icons' library: its offset, its bank in k3buf[12] (V207) */
 void doc_open(unsigned char w);                   /* prg.c: (main.c's openDoc until V513) a plain file E of window w opened */
 unsigned char prg_req(unsigned char u);           /* prg.c: START.REQ read and deleted: 1, the folder in str, the name in tmp (V198) */
 void shell_front(unsigned char w);                /* curDirName = window w's path */
-void shell_pin_start(unsigned char p);            /* a pinned application started */
+/* shell_pin_start moved to prg.c (prg_pin_start): main RAM had no room */
 void shell_trash(void);                           /* the trash's window */
 void shell_desk_save(void);                       /* the desk file, if changed */
 void startDoc(const char *dir);                     /* main.c: the application tmp in dir, the document str's */

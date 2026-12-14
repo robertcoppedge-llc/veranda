@@ -7,6 +7,7 @@ and optionally run it there and bring back its RESULT.TXT.
     x16push [host] --install "Veranda Dev.cvt" [--to VERANDA/APPS/Internet]     (install .cvt files;
             installing Veranda Dev itself makes the desktop open the new one, and this waits for it)
     x16push [host] --restart                                                 (the desktop opens Veranda Dev again)
+    x16push [host] --shot [FILE]                                             (save the X16's screen memory)
     x16push --find                                                               (print the X16's address)
     x16push [host] --list /PATH [-r]                  (list a folder of the X16's card: any folder)
     x16push [host] --get /PATH/FILE [LOCAL] [-r]      (fetch a file, or with -r a whole folder, from any place on the card)
@@ -271,7 +272,7 @@ def put(k, project, path, rel, check=True, sub=True):
     data = open(path, 'rb').read()
     if check and '/' not in rel and name.upper().endswith('.PRG'):
         if len(data) > MAXPRG:
-            raise Refused('%s is %d bytes: a PRG run beside Veranda may be %d bytes at most' % (name, len(data), MAXPRG))
+            raise Refused('%s is %d bytes: a PRG run beside Veranda may be %d bytes at most; a loader PRG under that can load the rest' % (name, len(data), MAXPRG))
         if data[:2] != b'\x01\x08':
             raise Refused('%s does not load at $0801 (BASIC could not RUN it from Veranda)' % name)
     crc = zlib.crc32(data) & 0xFFFFFFFF
@@ -343,6 +344,23 @@ def install(k, path, to, bad_crc=False):
 def own_dev(path, to):
     dest = to.strip('/\\').replace('\\', '/').strip('/')
     return os.path.basename(path) == 'Veranda Dev.cvt' and dest == 'VERANDA/APPS/Internet'
+
+
+def save_shot(host, port, token, path):
+    k, _hello = connect(host, port, token)
+    try:
+        k.s.settimeout(180)
+        k.send('SHOT')
+        r = k.line()
+        if not r.startswith('VRAM '):
+            raise Refused(r)
+        n = int(r.split()[1])
+        data = k.bytes(n)
+    finally:
+        k.close()
+    open(path, 'wb').write(data)
+    print('x16push: screen %d bytes saved in %s' % (len(data), path))
+    return 0
 
 
 def come_back(host, port, token):
@@ -612,6 +630,7 @@ def main(argv=None):
     a.add_argument('-r', '--recursive', action='store_true', help='with --list: the folders under it too; with --get: a whole folder')
     a.add_argument('--install', action='store_true', help='the files are .cvt programs to install on the X16')
     a.add_argument('--restart', action='store_true', help='ask Veranda Dev to leave so the desktop opens it again')
+    a.add_argument('--shot', nargs='?', const='screen.vram', help='save the X16 screen memory (128 KB of VERA)')
     a.add_argument('--to', default='VERANDA/APPS/Internet', help='(--install) the folder on the card')
     a.add_argument('--no-size-check', action='store_true', help=argparse.SUPPRESS)  # (tests: let the X16 refuse)
     a.add_argument('--bad-crc', action='store_true', help=argparse.SUPPRESS)        # (tests: a wrong CRC-32)
@@ -637,6 +656,19 @@ def main(argv=None):
     if o.find:
         print(host)
         return 0
+    if o.shot is not None and not args:
+        token = o.token or os.environ.get('X16PUSH_TOKEN') or cfg.get('token')
+        if not token:
+            print('x16push: give the token Veranda Dev shows (--token XXXXXX); it is kept for next time', file=sys.stderr)
+            return 1
+        try:
+            return save_shot(host, o.port, token, o.shot)
+        except Refused as e:
+            print('x16push: refused: %s' % e, file=sys.stderr)
+            return 2
+        except (OSError, ConnectionError) as e:
+            print('x16push: %s' % e, file=sys.stderr)
+            return 1
     if o.list is not None or o.get or o.delete or o.rmdir:
         return remote_cmd(o, host, cfg)
     if o.restart and not args:

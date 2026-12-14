@@ -657,6 +657,7 @@ static void desk(void);
 static void help(void);
 static void shutdown(void);
 static void openSel(void);
+static void newFolder(void);
 static void dupSel(void);
 static void renSel(void);
 static void delSel(void);
@@ -722,8 +723,9 @@ static VMENU(7) geosMenu = { 15, 0, 0, 0, V | 7, {
     { "Desk accessory", MENU_ACTION, desk },
     { "\x1f" "Help\tF1", MENU_ACTION, help },
     { "\x1f" "Shut down...\tAlt F4", MENU_ACTION, shutdown } } };   /* (V380) */
-static VMENU(12) fileMenu = { 15, 0, 0, 0, V | 12, {
+static VMENU(13) fileMenu = { 15, 0, 0, 0, V | 13, {
     { "Open\tCtrl O", MENU_ACTION, openSel },
+    { "New folder", MENU_ACTION, newFolder },
     { "Duplicate\tCtrl D", MENU_ACTION, dupSel },
     { "Rename", MENU_ACTION, renSel },
     { "Delete\tDel", MENU_ACTION, delSel },
@@ -1146,6 +1148,12 @@ void shell_trash(void)
     openOn(trash);
 }
 
+static void newFolder(void)
+{
+    GotoFirstMenu();
+    XCALL(bWifi, prg_mkdir, FV)();
+}
+
 /* file/set as Mods folder: the front window's folder (V84) */
 static void setMods(void)
 {
@@ -1349,25 +1357,6 @@ void shell_open(unsigned char w, unsigned char idx)
     sayErr("Cannot start it:", r);
 }
 
-/* a pinned application started from its folder */
-void shell_pin_start(unsigned char p)
-{
-    unsigned char r;
-    shell_keep();
-    pin_get(p);
-    if (ChDir(P.dir)) {
-        ChDir(curDirName);
-        warn("Its folder is gone.");
-        return;
-    }
-    strcpy(tmp, P.name);
-    if (shell_is_cvt(tmp))
-        tmp[strlen(tmp) - 4] = 0;
-    mouseSource = 0;
-    r = shell_startapp(P.dir);
-    sayErr("Cannot start it:", r);
-}
-
 /* the selection (an entry index, E it), or $FF */
 static unsigned char selIdx(void)
 {
@@ -1562,11 +1551,7 @@ static void pinSel(void)
     GotoFirstMenu();
     if (selFile() == 0xFF)
         return;
-    if (E.geos != APPLICATION) {
-        warn("Only applications are pinned.");
-        return;
-    }
-    XCALL(bBars, pin_add, FB)(0xFF);
+    XCALL(bWifi, prg_pin, FV)();
     drawAll();
 }
 

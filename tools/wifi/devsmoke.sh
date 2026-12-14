@@ -5,7 +5,8 @@
 #
 #   tools/wifi/devsmoke.sh           two runs: "listening" (a screenshot of the window) and "push"
 #
-# The push run also checks that a wrong token and an oversized PRG are refused. Screenshots (the
+# The push run also checks that a wrong token and an oversized PRG are refused, and that a
+# stale paired address is kept on a wrong token and dropped when the token matches. Screenshots (the
 # emulator's VRAM dump at the end of each run) go to D:\Vintage\tools\veranda\smoke\shots\.
 # Only the PIDs this script starts are stopped. Needs tools/wifi/build.sh first (build/wsl-dist).
 set -u
@@ -33,7 +34,8 @@ for run in listening:1 push:99; do
 	cp "$D/b/Veranda Dev.cvt" "$D/fs/VERANDA/APPS/Internet/Veranda Dev.cvt"
 	cp "$D/b/Veranda Dev.cvt" "$D/fs/AUTOSTART.cvt"
 	mkdir -p "$D/fs/VERANDA/.SYSTEM"
-	printf 'laptop=127.0.0.1\ntoken=%s\nport=6464\npoll=0\nlast=\n' $TOKEN > "$D/fs/VERANDA/.SYSTEM/DEV.CFG"
+	# a stale paired address: the right token must drop it; a wrong token must not
+	printf 'laptop=192.168.4.50\ntoken=%s\nport=6464\npoll=0\nlast=\n' $TOKEN > "$D/fs/VERANDA/.SYSTEM/DEV.CFG"
 	port=$((20000 + RANDOM % 10000)); lport=$((30000 + RANDOM % 10000))
 	python3 -u "$REPO/tools/wifi/fakezim.py" --port $port --listen-port $lport --joined --log "$D/fakezim.log" > "$D/fakezim.out" 2>&1 &
 	fpid=$!
@@ -51,7 +53,11 @@ for run in listening:1 push:99; do
 		P="python3 -u $REPO/tools/wifi/x16push.py 127.0.0.1 --port $lport --out $D/results"
 		HOME=$D $P "$D/VDTEST.PRG" --token WRONG1 > "$D/push-wrongtoken.txt" 2>&1; rc1=$?
 		sleep 1
+		grep -q 'laptop=192.168.4.50' "$D/fs/VERANDA/.SYSTEM/DEV.CFG" || { echo "devsmoke: FAIL a wrong token changed the paired address"; fail=1; }
 		HOME=$D $P "$D/BIG.PRG" --token $TOKEN --no-size-check > "$D/push-big.txt" 2>&1; rc2=$?
+		sleep 1
+		grep -q 'laptop=127.0.0.1' "$D/fs/VERANDA/.SYSTEM/DEV.CFG" || { echo "devsmoke: FAIL the paired address was not dropped for the token"; fail=1; }
+		grep -qa "Paired address dropped" "$D/console.txt" || { echo "devsmoke: FAIL no log that the paired address was dropped"; fail=1; }
 		sleep 1
 		HOME=$D $P "$D/BIG.PRG" --token $TOKEN > "$D/push-big-local.txt" 2>&1; rc3=$?
 		# finding the X16 (no host), and the address kept; a stale kept address is found again

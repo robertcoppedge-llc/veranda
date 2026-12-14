@@ -25,16 +25,9 @@ implementation permission: nothing below is built until Robert gives the go.
 | desktop-dock-shortcuts | Robert, 2026-12-13 | OPEN (note only) | Add and remove app shortcuts on the desktop and the quick-launch dock |
 | create-folders | Robert, 2026-12-13 | OPEN (note only) | Creating folders (no File > New folder today) |
 | prg-wrapper | Robert, 2026-12-13 | OPEN (note only) | A wrapper for standard PRG apps: icons, maybe a window; follow-ons in Project X16, Pixel and the app repos |
-| dev-drop-paired-ip | Robert, 2026-12-13 | OPEN (note only) | listed below (was not in the index) |
 | veranda-512k-return | Robert, 2026-12-12 | OPEN (note only) | Veranda's return path after games that keep banks 44-63 on 512 KB |
 
 _Rows from launcher-cold-start down were added 2026-12-13 when the group section was made; the full text of each of those items is below._
-
-### Veranda Dev: drop the paired laptop address automatically (2026-12-13)
-
-Robert's ask: Dev pairs with the first laptop's IP and keeps it, so when DHCP moves the laptop (4.50 to 4.52 on 2026-12-13) Dev rejects it until the address is cleared by hand with L. Residential addresses are dynamic, so Dev must not keep a list of IPs. When the paired laptop can't reach it (for example a rejected connection from a new home address that gives the right token), Dev should drop the old address and re-pair, relying on the token. Not implemented; waits for Robert's go. (AI-assisted)
-
-**Robert's follow-up (t1271u, 2026-12-13):** the machine should drop IP addresses automatically if it can't reconnect. Don't keep a list of IPs, since most residential internet has dynamic IPs. In practice: Dev drops the paired address on its own when that laptop can't reach it, and re-pairs on the token.
 
 ### More than one connection at a time to Veranda Dev
 

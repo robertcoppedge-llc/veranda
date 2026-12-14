@@ -10,6 +10,7 @@
    goes onto the icon, then the button. */
 #include <veranda.h>
 #include <string.h>
+#include <stdlib.h>
 #include "shell.h"
 #pragma code-name ("OVERLAY20")
 #pragma rodata-name ("OVL20RO")
@@ -277,6 +278,7 @@ static void report(unsigned char st, const char *ssid)
 void wifi_boot(void)
 {
     char ssid[33];
+    prg_cold_back();                    /* a PRG's return AUTOBOOT, put back */
     report(ask(ssid), ssid);
     lastTick = wifi_tick();
     /* the icon smoke's DUMP.TST: leave, so x16emu writes dump.bin
@@ -356,4 +358,181 @@ void wifi_idle(unsigned char quiet)
         }
     }
     later(quiet);
+}
+
+/* A PRG launch leaves a return AUTOBOOT so a BASIC cold start still comes
+   back, and puts the folder's own file back on the next desktop. A
+   NAME.WRAP beside the PRG can set the name in the Run dialog. Pins and
+   New folder live here too: overlay 17 has the icon library after its code. */
+static const unsigned char coldPrg[] = {
+    0x01, 0x08, 0x18, 0x08, 0x0A, 0x00, 0xCE, 0x81, 0x22, 0x43, 0x44, 0x3A, 0x2F, 0x56,
+    0x45, 0x52, 0x41, 0x4E, 0x44, 0x41, 0x22, 0x3A, 0xCE, 0x93, 0x00, 0x00, 0x00
+};
+
+static unsigned char is_prg_name(const char *name)
+{
+    const char *e = strrchr(name, '.');
+    return e && (e[1] | 32) == 'p' && (e[2] | 32) == 'r' && (e[3] | 32) == 'g' && !e[4];
+}
+
+void prg_cold_arm(const char *dir)
+{
+    unsigned char h;
+    if (!dir[0] || (dir[0] == '/' && !dir[1]) || ChDir((char *)dir))
+        return;
+    vr_cd(VR_DATA);
+    h = FOpen("COLD.DIR", 'w');
+    if (h >= 2 && h <= 9) {
+        FWrite(h, (void *)dir, strlen(dir));
+        FClose(h);
+    }
+    if (ChDir((char *)dir))
+        return;
+    h = FOpen("AUTOBOOT.X16", 'r');
+    if (h >= 2 && h <= 9) {
+        FClose(h);
+        h = FOpen("AUTOBOOT.VRA", 'r');
+        if (h >= 2 && h <= 9)
+            FClose(h);
+        else
+            FRename("AUTOBOOT.X16", "AUTOBOOT.VRA");
+    }
+    h = FOpen("AUTOBOOT.X16", 'w');
+    if (h >= 2 && h <= 9) {
+        FWrite(h, coldPrg, sizeof coldPrg);
+        FClose(h);
+    }
+    if (testing)
+        LogText("SHELL COLD ARM");
+}
+
+void prg_cold_back(void)
+{
+    unsigned char h;
+    unsigned int n = 0;
+    char dir[62];
+    vr_cd(VR_DATA);
+    h = FOpen("COLD.DIR", 'r');
+    if (h < 2 || h > 9)
+        return;
+    if (dosStatus < 20)
+        n = FRead(h, dir, 61);
+    FClose(h);
+    FDelete("COLD.DIR");
+    if (!n)
+        return;
+    dir[n] = 0;
+    if (ChDir(dir))
+        return;
+    h = FOpen("AUTOBOOT.VRA", 'r');
+    if (h >= 2 && h <= 9) {
+        FClose(h);
+        FDelete("AUTOBOOT.X16");
+        FRename("AUTOBOOT.VRA", "AUTOBOOT.X16");
+    } else
+        FDelete("AUTOBOOT.X16");
+    if (testing)
+        LogText("SHELL COLD BACK");
+}
+
+void prg_wrap(void)
+{
+    unsigned char h, k;
+    unsigned int n, i;
+    char fn[20];
+    const char *e = strrchr(E.name, '.');
+    const char *use = E.name;
+    char title[17];
+    strcpy(title, E.name);
+    if (e && e - E.name <= 12) {
+        memcpy(fn, E.name, (unsigned)(e - E.name));
+        fn[e - E.name] = 0;
+        strcat(fn, ".WRAP");
+        h = FOpen(fn, 'r');
+        if (h >= 2 && h <= 9) {
+            n = dosStatus < 20 ? FRead(h, buf + 700, 80) : 0;
+            FClose(h);
+            buf[700 + (n < 80 ? n : 80)] = 0;
+            for (i = 0; i + 5 < n; ++i)
+                if (!memcmp(buf + 700 + i, "name=", 5)) {
+                    k = 0;
+                    i += 5;
+                    while (buf[700 + i] && buf[700 + i] != 10 && buf[700 + i] != 13 && k < 16)
+                        title[k++] = buf[700 + i++];
+                    title[k] = 0;
+                    if (k)
+                        use = title;
+                    if (testing && k)
+                        LogText("SHELL WRAP");
+                    break;
+                }
+        }
+    }
+    strcat(msg, use);
+}
+
+void prg_pin_start(unsigned char p)
+{
+    unsigned char r;
+    char saved[62];
+    shell_keep();
+    pin_get(p);
+    if (ChDir(P.dir)) {
+        ChDir((char *)curDirName);
+        shell_warn("Its folder is gone.");
+        return;
+    }
+    strcpy(tmp, P.name);
+    if (is_prg_name(tmp)) {
+        strcpy(saved, wins[0].path);
+        strcpy(wins[0].path, P.dir);
+        strcpy(E.name, tmp);
+        E.size = 0;
+        r = XCALL(bPrg, prg_run, RB)(0);
+        strcpy(wins[0].path, saved);
+        (void)r;
+        return;
+    }
+    if (shell_is_cvt(tmp))
+        tmp[strlen(tmp) - 4] = 0;
+    mouseSource = 0;
+    r = shell_startapp(P.dir);
+    shell_err("Cannot start it:", r);
+}
+
+void prg_pin(void)
+{
+    if (E.geos != APPLICATION && !is_prg_name(E.name)) {
+        shell_warn("Only an application or a PRG is pinned.");
+        return;
+    }
+    XCALL(bBars, pin_add, FB)(0xFF);
+}
+
+void prg_mkdir(void)
+{
+    unsigned char i;
+    char n[12];
+    if (front == 0xFF) {
+        shell_warn("Open a window first.");
+        return;
+    }
+    if (ChDir(wins[front].path)) {
+        shell_warn("That folder is not there.");
+        return;
+    }
+    for (i = 1; i < 100; ++i) {
+        strcpy(n, "Folder ");
+        utoa(i, n + 7, 10);
+        if (!MkDir(n)) {
+            if (testing) {
+                strcpy(msg, "SHELL NEW FOLDER ");
+                strcat(msg, n);
+                LogText(msg);
+            }
+            shell_reload();
+            return;
+        }
+    }
+    shell_warn("Could not make the folder.");
 }

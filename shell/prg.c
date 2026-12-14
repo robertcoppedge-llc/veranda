@@ -80,7 +80,7 @@ static const char tBack[] = "comes back when it ends.";
 static const char tLost[] = "Programs put aside are lost;";
 static const char tAfter[] = "Veranda comes back after it.";
 static const char tOnly[] = "Only GEOS applications open.";
-static const char tBig[] = "It is too big to run beside Veranda.";
+static const char tBig[] = "Too big beside Veranda.";
 static const char tNotAt[] = "BASIC cannot RUN this: it loads elsewhere.";
 static const char tSelf[] = "Veranda is running already.";
 static const char tCd[] = "DOS\"CD:";
@@ -176,6 +176,7 @@ unsigned char prg_run(unsigned char w)
     strcpy(tmp, "EXEC");
     num((unsigned int)msg, tmp + 4);
     r1 = TOBASIC_KEEP;
+    XCALL(bWifi, prg_cold_arm, FP)(p->path);
     ToBASIC(tmp);
     return 1;
 }

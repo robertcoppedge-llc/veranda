@@ -192,3 +192,7 @@ the session now ends instead of locking up.
 gives none. The program goes on while the saver shows, so it is not the cause of the stall seen in the emulator, but Dev now sets blankDelay to 0
 while a laptop is connected and puts the old value back when the session ends or Dev quits.
 
+## 7. A waiting line, a screen on request, and the 38,657-byte line (2026-12-14)
+
+Dev still serves one session. The modem may hold two more sockets; Dev takes the next when the session ends (BYE, idle, or a short packet) and hangs up a third. SESS answers `OK wait=` and the count. D drops the session that is open. A log line is not drawn when a connection joins the queue: drawing during a transfer overran the UART and dropped a large INSTALL. x16push --shot FILE asks for the screen; Dev answers `VRAM 131072` and then 128 KB of raw VERA memory (address 0, then the high 64 KB). That is a picture on request, not a remote desktop. A PRG over 38,657 bytes is still refused (PUT, RUN, and x16push); the refusal says a loader PRG under that limit, in the same folder, can load the rest. The number is BASIC's area and is not raised. devsmoke.sh checks the queue, the 131,072-byte screen, the loader sentence, and the earlier push, install, and restart cases. (AI-assisted)
+

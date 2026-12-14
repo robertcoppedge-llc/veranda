@@ -102,6 +102,45 @@ for run in listening:1 push:99; do
 		[ $rcs = 0 ] && grep -q "opened again" "$D/inst-self.txt" && grep -q "sub=1" "$D/inst-self.txt" || { echo "devsmoke: FAIL installing Veranda Dev did not open the new one ($rcs)"; fail=1; }
 		[ $rcr = 0 ] && grep -q "opened again" "$D/restart.txt" && grep -q "sub=1" "$D/restart.txt" || { echo "devsmoke: FAIL RESTART did not open Veranda Dev again ($rcr)"; fail=1; }
 		[ "$(grep -ac 'VDEV RESTART' "$D/console.txt")" -ge 2 ] || { echo "devsmoke: FAIL the desktop was not asked to open Veranda Dev again"; fail=1; }
+		# a second connection waits, then is taken when the first says BYE
+		python3 - "$lport" "$TOKEN" > "$D/queue.txt" 2>&1 <<'PY' || { echo "devsmoke: FAIL the second connection was not queued"; fail=1; }
+import socket, sys
+port, token = int(sys.argv[1]), sys.argv[2]
+def line(s):
+    b = b''
+    while b'\n' not in b:
+        d = s.recv(256)
+        if not d:
+            break
+        b += d
+    return b.split(b'\n', 1)[0]
+s1 = socket.create_connection(('127.0.0.1', port), 8)
+s1.settimeout(8)
+if not line(s1).startswith(b'VDEV1'):
+    sys.exit('no greeting')
+s1.sendall(('AUTH %s\n' % token).encode())
+if line(s1) != b'OK':
+    sys.exit('no auth')
+s2 = socket.create_connection(('127.0.0.1', port), 8)
+s2.settimeout(2)
+try:
+    d = s2.recv(32)
+except socket.timeout:
+    d = b''
+if d.startswith(b'VDEV1'):
+    sys.exit('the second connection was served at once')
+s1.sendall(b'BYE\n')
+s2.settimeout(20)
+g = line(s2)
+s1.close(); s2.close()
+if not g.startswith(b'VDEV1'):
+    sys.exit('the waiting connection got %r' % g)
+print('queued, then', g.decode())
+PY
+		sed "s/^/    queue: /" "$D/queue.txt"
+		$PY --shot "$D/screen.vram" > "$D/shot.txt" 2>&1; rcshot=$?
+		sed "s/^/    shot: /" "$D/shot.txt"
+		[ $rcshot = 0 ] && [ "$(wc -c < "$D/screen.vram")" -eq 131072 ] || { echo "devsmoke: FAIL the screen was not saved ($rcshot)"; fail=1; }
 		unset X16PUSH_CFG
 		HOME=$D $P "$D/VDTEST.PRG" --token $TOKEN --run --fetch-result --timeout 150 > "$D/push.txt" 2>&1; rc4=$?
 		for f in push-wrongtoken push-big push-big-local push; do sed "s/^/    $f: /" "$D/$f.txt"; done

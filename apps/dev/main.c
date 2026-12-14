@@ -326,8 +326,11 @@ static unsigned int cid, pend_cid;      /* the session's channel; the one being 
 static char peer[16];
 static unsigned char inst;
 static unsigned char session, authed, hang_after, run_after, result_sent, relaunch;
+static unsigned int wait_id[2];        /* connections the modem is holding until this session ends */
+static unsigned char nwait;
+static unsigned long shot_left;         /* bytes of VRAM still to send (0: none) */
 static unsigned char vh, gh, lst;       /* the file read back from the card (verifying); FETCH: the file being read; LIST: a listing is open */
-static unsigned char txbuf[1900];
+static unsigned char txbuf[1868];          /* (22 bytes given to the waiting connections and the screenshot) */
 static unsigned int txh, txt, sendn;
 
 static void sendstr(const char *s)
@@ -483,8 +486,10 @@ static void line_in(void)
             peer[0] = 0;
             add_num("ATC", pend_cid);
             add("ATC0");
+        } else if (nwait < 2) {
+            wait_id[nwait++] = lnum(nl + 7);   /* the modem keeps it; this session finishes first (no log: drawing here drops UART bytes) */
         } else
-            add_num("ATH", lnum(nl + 7));   /* (one session at a time) */
+            add_num("ATH", lnum(nl + 7));   /* the queue holds two */
         return;
     }
     if (!memcmp(nl, "NO CARRIER", 10)) {
@@ -527,9 +532,18 @@ static void step(void)
         }
         return;
     }
-    if (session && !hang_after && !vh && !gh && !lst && (unsigned int)(ser_frames - tb) > 5400) {
+    if (session && !hang_after && !vh && !gh && !lst && !shot_left && (unsigned int)(ser_frames - tb) > 5400) {
         hang_after = 1;                 /* (a stuck client must not lock the others out) */
         event("Idle for 90 seconds: the session is dropped.");
+    }
+    if (!session && !pend_cid && nwait && qi == qn) {
+        pend_cid = wait_id[0];
+        wait_id[0] = wait_id[1];
+        --nwait;
+        peer[0] = 0;
+        add_num("ATC", pend_cid);
+        add("ATC0");
+        event("Taking the next connection.");
     }
     if (relaunch && txt == txh && qi == qn) {   /* the answer has gone out: the desktop opens this program again */
         relaunch = 0;
@@ -794,7 +808,7 @@ static void c_put(char *p)
     }
     fwant = atol(s);
     if (is_prg(fleaf) && fleaf == fpath && fwant > MAXPRG) {
-        err("too big: a PRG run beside Veranda may be 38657 bytes at most");
+        err("too big: 38657 bytes at most beside Veranda; a loader PRG under that can load the rest");
         return;
     }
     if (fwant > MAXFILE) {
@@ -955,6 +969,33 @@ static void ask_restart(void)
     out("OK restart");
     relaunch = 1;
     event("Restarting: the desktop opens Veranda Dev again.");
+}
+
+/* the screen, on request: 128 KB of VERA's memory, raw, after the line */
+static void ask_shot(void)
+{
+    *(volatile unsigned char *)0x9F20 = 0;
+    *(volatile unsigned char *)0x9F21 = 0;
+    *(volatile unsigned char *)0x9F22 = 0x10;   /* address 0, add 1 after each read */
+    shot_left = 131072UL;
+    out("VRAM 131072");
+    event("Sending the screen.");
+}
+
+static void shot_pump(void)
+{
+    unsigned int n, i;
+    if (!shot_left || !session || hang_after || txh > 1400 || op != OP_NONE)
+        return;
+    n = shot_left > 256 ? 256 : (unsigned int)shot_left;
+    for (i = 0; i < n; ++i)
+        txbuf[txh++] = *(volatile unsigned char *)0x9F23;
+    shot_left -= n;
+    if (shot_left == 65536UL) {
+        *(volatile unsigned char *)0x9F20 = 0;
+        *(volatile unsigned char *)0x9F21 = 0;
+        *(volatile unsigned char *)0x9F22 = 0x11;
+    }
 }
 
 /* the new Veranda Dev is on the card: leave, and the desktop opens it */
@@ -1130,7 +1171,7 @@ static void c_run(char *p)
     }
     FClose(h);
     if (n > MAXPRG) {
-        err("too big: 38657 bytes at most beside Veranda");
+        err("too big: 38657 bytes at most beside Veranda; a loader PRG under that can load the rest");
         return;
     }
     if (stage[0] != 0x01 || stage[1] != 0x08) {
@@ -1530,7 +1571,13 @@ static void proto_line(void)
         hang_after = 1;
     } else if (!strcmp(w, "RESTART"))
         ask_restart();
-    else
+    else if (!strcmp(w, "SHOT"))
+        ask_shot();
+    else if (!strcmp(w, "SESS")) {
+        strcpy(b, "OK wait=");
+        utoa(nwait, b + 8, 10);
+        out(b);
+    } else
         err("what? (AUTH PUT INSTALL RUN GET LIST FETCH DEL RMDIR STAT BYE)");
 }
 
@@ -1652,6 +1699,7 @@ static void tick_main(void)
         else
             list_fill();
     }
+    shot_pump();
     step();
     if (vh && !pst && session)
         verify_slice();
@@ -1850,6 +1898,12 @@ static void key(void)
     case 't': case 'T': m_token(); break;
     case 'p': case 'P': m_poll(); break;
     case 'q': case 'Q': m_quit(); break;
+    case 'd': case 'D':
+        if (session) {
+            hang_after = 1;
+            event("The session is dropped.");
+        }
+        break;
     }
 }
 

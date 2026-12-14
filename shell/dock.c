@@ -337,7 +337,7 @@ void dock_click(unsigned char i)
     }
     if (slot[i] == 0xFF) {
         say("START ", str);
-        shell_pin_start(idx[i]);
+        XCALL(bWifi, prg_pin_start, FB)(idx[i]);
         return;
     }
     say("RESUME ", str);

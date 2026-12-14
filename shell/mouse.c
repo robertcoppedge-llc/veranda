@@ -399,6 +399,7 @@ void win_idle(void)
     unsigned int x = mouseXPos, y = mouseYPosW;
     unsigned char w = dwin;
     int dx, dy_;
+    XCALL(bWifi, wifi_idle, void (*)(unsigned char))(drag != D_NONE);
     if (mouseWheel)                     /* (V185: info.c, overlay 16) */
         XCALL(bIc2, win_wheel, FB)(drag == D_NONE && winAt(x, y) == front);
     if ((mouseButtons ^ rWas) & 2) {    /* the right button (the kernel's

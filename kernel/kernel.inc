@@ -35,6 +35,8 @@ LK_POP          = 16            ; and put back
 LK_ITEM         = 18            ; a list's item: its separator, its text, its key (Put)
 SP_BAR          = $80           ; SysPrefs, the kernel's own: bank S's BarDesk (V120; no
 				; resident stub of its own: the core is full)
+SP_WIFI         = $81           ; SysPrefs, the kernel's own: bank S's WifiCmd, the menu
+				; bar's Wi-Fi icon (state in, state and place out)
 
 ; logical kernel banks (docs/PLAN.md 4.4): bank number = kBankBase + n
 BANK_G          = 0             ; graphics, text, system font

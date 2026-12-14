@@ -114,7 +114,7 @@ extern unsigned char front;             /* the window in front ($FF: none) */
 extern unsigned char bIcons;            /* the GEOS icons: window w's at w * 4096 */
 extern unsigned char bDesk;             /* the pinned applications' icons; at 1024 their tiles */
 extern unsigned char bTiles;            /* the applications' own tiles: window w's at w * 4096 */
-extern unsigned char bWin, bView, bDir, bFiles, bPrint, bMouse, bOps, bChrome, bBars, bTile, bWall, bDock, bLook3, bIc2, bPrg, bMenu;   /* the overlays' banks */
+extern unsigned char bWin, bView, bDir, bFiles, bPrint, bMouse, bOps, bChrome, bBars, bTile, bWall, bDock, bLook3, bIc2, bPrg, bMenu, bWifi;   /* the overlays' banks */
 extern unsigned char tileBuf[132];      /* a tile or a glyph as BitmapUp takes it */
 extern unsigned char pinTile[MAXPINS];  /* the pins' tiles (TL_*) */
 
@@ -211,6 +211,8 @@ void win_open(unsigned char w);                   /* opened (its path read) and 
 void win_close(unsigned char w);
 void win_press(void);
 void win_idle(void);
+void wifi_boot(void);                             /* the menu bar's Wi-Fi icon: ask the modem once */
+void wifi_idle(unsigned char quiet);              /* hover, the name, a click (quiet: a drag) */
 void win_unpin(void);
 void win_behind(unsigned char w);                 /* its title band: gone behind */
 const char *chrome_place(unsigned char i);        /* chrome.c: a place's folder */

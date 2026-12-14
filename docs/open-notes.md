@@ -20,7 +20,6 @@ implementation permission: nothing below is built until Robert gives the go.
 | dev-prg-limit | Robert, 2026-12-12 8:55 PM CST | OPEN (note only) | Veranda Dev's one-file limit of 38,657 bytes |
 | dev-self-install | found 2026-12-12 9:17 PM CST | OPEN (note only) | Veranda Dev cannot restart itself after it installs a new Veranda Dev |
 | remote-veranda | Robert, 2026-12-13 | OPEN (note only) | Using Veranda remotely from the PC: viewing and driving the desktop over the network |
-| wifi-status-icon | Robert, 2026-12-13 | OPEN (note only) | A Wi-Fi connected/disconnected icon in the status bar (SSID on hover, click opens the Wi-Fi config) |
 | dev-multi-connection | Robert, 2026-12-13 | OPEN (note only) | Veranda Dev accepting and managing more than one connection at a time |
 | launcher-cold-start | Robert, 2026-12-13 | OPEN (stopgap in place) | PRGs that cold-start BASIC never reach Veranda's return lines (shell/prg.c) |
 | desktop-dock-shortcuts | Robert, 2026-12-13 | OPEN (note only) | Add and remove app shortcuts on the desktop and the quick-launch dock |
@@ -36,19 +35,6 @@ _Rows from launcher-cold-start down were added 2026-12-13 when the group section
 Robert's ask: Dev pairs with the first laptop's IP and keeps it, so when DHCP moves the laptop (4.50 to 4.52 on 2026-12-13) Dev rejects it until the address is cleared by hand with L. Residential addresses are dynamic, so Dev must not keep a list of IPs. When the paired laptop can't reach it (for example a rejected connection from a new home address that gives the right token), Dev should drop the old address and re-pair, relying on the token. Not implemented; waits for Robert's go. (AI-assisted)
 
 **Robert's follow-up (t1271u, 2026-12-13):** the machine should drop IP addresses automatically if it can't reconnect. Don't keep a list of IPs, since most residential internet has dynamic IPs. In practice: Dev drops the paired address on its own when that laptop can't reach it, and re-pairs on the token.
-
-### A Wi-Fi icon in Veranda's status bar
-
-**Status:** OPEN, note only. No implementation without Robert's go. Asked by Robert, 2026-12-13 about 1:00 AM CST.
-
-**The idea.** The status bar at the top of the screen shows a Wi-Fi icon: connected or disconnected. Hovering over it shows the
-network name (SSID) it is connected to; clicking it opens the Wi-Fi configuration (Veranda Wi-Fi).
-
-**Notes for whoever builds it.** The state comes from the modem (Zimodem: ATW and ATI answer with the network and the address). The
-X16 does not poll by default, so the icon is refreshed at start, after Veranda Wi-Fi has joined or left a network, and when
-the icon is hovered or clicked, not on a timer. The modem is a serial device shared with whichever program has it open (Veranda
-Dev, Term, Update): the shell has to ask only when no program has it open, or keep the last answer. Check first whether Veranda's
-status bar has room, hover text (tooltips) and a click handler for an icon; if not, those are the real cost.
 
 ### More than one connection at a time to Veranda Dev
 

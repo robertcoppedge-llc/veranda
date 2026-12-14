@@ -1,9 +1,13 @@
 # Veranda open notes (branch wifi)
 
+> **Rule:** When a note is addressed (done, fixed, or dropped), move it to closed-notes.md with the date and the PR or commit that closed it. Don't leave done items in open notes.
+
+> Closed notes are in [closed-notes.md](closed-notes.md).
+
 Recorded: 2026-12-12 CST. Owner: Robert Coppedge. This file holds notes that are still open. A note here is NOT
 implementation permission: nothing below is built until Robert gives the go.
 
-> **How this file is organized (2026-12-13):** items are grouped by kind of work, so an agent can take one section at a time: architecture, structure and tools catch-up; bug fixes; enhancements to existing features; new features; left-over work; parked or needs a decision; possibly done (with a line of evidence); and done (kept for the record). Notes are recorded, not permission: nothing here is implemented until Robert gives the go, unless the item itself records his go. Each item keeps its original date or id; section order is the suggested work order.
+> **How this file is organized (2026-12-13):** items are grouped by kind of work, so an agent can take one section at a time: architecture, structure and tools catch-up; bug fixes; enhancements to existing features; new features; left-over work; parked or needs a decision; possibly done (with a line of evidence); and done (done items now live in closed-notes.md). Notes are recorded, not permission: nothing here is implemented until Robert gives the go, unless the item itself records his go. Each item keeps its original date or id; section order is the suggested work order.
 >
 > **Veranda enhancements group:** per Robert (2026-12-13, t1272u) all Veranda work goes to one new Veranda agent. Every item in this file is part of that group, so the group section below holds them all. Pointers to this section exist in the notes of the other X16 repos.
 

@@ -5,7 +5,10 @@
    not built yet: the setting is kept and shown).
 
    The protocol (docs/wifi-phase3-notes.md), lines ending in LF, after the
-   laptop's connection is taken (only from the paired laptop's address):
+   laptop's connection is taken. One address is kept, never a list. A
+   connection from another address is taken too: the right token drops the
+   old address and this one is kept; a wrong token is hung up and the
+   saved address stays:
      X16:    VDEV1 last=<project> result=<0|1> sub=1
      laptop: AUTH <token>                    -> OK | ERR (hung up)
              PUT <project> <path> <size> <crc32 hex>
@@ -361,13 +364,7 @@ static void cmd_done(unsigned char ok)
     const char *c = q[qi - 1];
     op = OP_NONE;
     if (c[2] == 'C' && c[3] == '0' && !c[4]) {       /* ATC0 answered: the peer is known */
-        if (laptop[0] && strcmp(peer, laptop)) {
-            strcpy(msg, "Refused a connection from ");
-            strcat(msg, peer[0] ? peer : "?");
-            event(msg);
-            add_num("ATH", pend_cid);
-            pend_cid = 0;
-        } else if (ok)
+        if (ok)
             session_start();
     }
     if (c[2] == 'H' && run_after && qi == qn) {
@@ -1449,11 +1446,14 @@ static void proto_line(void)
         if (!strcmp(w, "AUTH") && !strcmp(word(&p), token)) {
             authed = 1;
             out("OK");
-            if (!laptop[0] && peer[0]) {
+            if (peer[0] && strcmp(laptop, peer)) {
+                if (laptop[0])
+                    event("Paired address dropped; this one is kept.");
+                else
+                    event("Paired with this laptop (its address is kept).");
                 strcpy(laptop, peer);
                 cfg_save();
                 draw_head();
-                event("Paired with this laptop (its address is kept).");
             }
         } else {
             err("auth: the token is wrong");

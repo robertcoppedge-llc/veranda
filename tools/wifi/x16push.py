@@ -17,7 +17,8 @@ and optionally run it there and bring back its RESULT.TXT.
 - No host: the last address that worked (kept in ~/.x16push.json) is tried first; if it does not answer,
   the laptop's own /24 (--subnet 192.168.4 to name one) is probed on the port for Veranda Dev's "VDEV1"
   greeting, and the address found is kept. Finding the X16 does not pair or trust it: Veranda Dev still
-  checks the token (AUTH) and the paired laptop address. The token is typed once (--token, or
+  checks the token (AUTH). The right token replaces a paired address that no longer matches; a wrong
+  token leaves it. The token is typed once (--token, or
   X16PUSH_TOKEN) and kept once the X16 has taken it; after a new token (T on the X16) give it again.
 - --install FILE.cvt ...: Veranda Dev writes each file into the card's folder --to (default
   VERANDA/APPS/Internet) under a temporary name, checks its CRC-32 from the card, and only then renames

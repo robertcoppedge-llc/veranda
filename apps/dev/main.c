@@ -32,6 +32,9 @@
                                                 -> OK <crc32> installed | ERR
              RUN <project> <file>            -> OK run | ERR <why>; then the X16
                                                 hangs up and BASIC runs it (Veranda kept)
+             RESTART                         -> OK restart; then this program hangs up
+                                                and the desktop opens it again (also after
+                                                an INSTALL of Veranda Dev itself)
              GET [<project>]                 -> DATA <size> <crc32> + the bytes of
                                                 /DEV/<project>/RESULT.TXT | NONE
              LIST <path>                     -> (pull=1 in the hello) D - <name> | F <size> <name> for each entry of a
@@ -164,7 +167,9 @@ static struct vrwin win = { 6, 4, 68, 52, 0, 2, VW_CLOSE | VW_FRAME | VW_SHADOW 
 static unsigned int left, right, top, bottom;
 static char ip[16], msg[80];
 #define NLOG 9
-static char logl[NLOG][64];
+#pragma bss-name (push, "OVL1BSS")
+static char logl[NLOG][64];     /* the window's log: the overlay stays mapped (LoadOverlay), and main RAM is full */
+#pragma bss-name (pop)
 static unsigned char nlog;
 enum { E_NONE, E_LAPTOP };
 static unsigned char entry;
@@ -320,7 +325,7 @@ static unsigned char stage[256];
 static unsigned int cid, pend_cid;      /* the session's channel; the one being checked */
 static char peer[16];
 static unsigned char inst;
-static unsigned char session, authed, hang_after, run_after, result_sent;
+static unsigned char session, authed, hang_after, run_after, result_sent, relaunch;
 static unsigned char vh, gh, lst;       /* the file read back from the card (verifying); FETCH: the file being read; LIST: a listing is open */
 static unsigned char txbuf[1900];
 static unsigned int txh, txt, sendn;
@@ -358,6 +363,8 @@ static void out(const char *s)          /* a protocol line to the laptop */
 static void session_start(void);
 static void session_end(void);
 static void do_run(void);
+static void leave_new(void);
+static void modem_stop(unsigned char reset);
 
 static void cmd_done(unsigned char ok)
 {
@@ -523,6 +530,10 @@ static void step(void)
     if (session && !hang_after && !vh && !gh && !lst && (unsigned int)(ser_frames - tb) > 5400) {
         hang_after = 1;                 /* (a stuck client must not lock the others out) */
         event("Idle for 90 seconds: the session is dropped.");
+    }
+    if (relaunch && txt == txh && qi == qn) {   /* the answer has gone out: the desktop opens this program again */
+        relaunch = 0;
+        leave_new();
     }
     if (qi < qn) {
         c = q[qi++];
@@ -930,6 +941,39 @@ static void c_install(char *p)
     out("GO");
 }
 
+/* installing this program over itself: the desktop opens the new file */
+static void replaced_self(void)
+{
+    if (!strcmp(iname, "Veranda Dev.cvt") && !strcmp(idir, "/VERANDA/APPS/Internet")) {
+        relaunch = 1;
+        event("This copy was replaced: the desktop opens the new one.");
+    }
+}
+
+static void ask_restart(void)
+{
+    out("OK restart");
+    relaunch = 1;
+    event("Restarting: the desktop opens Veranda Dev again.");
+}
+
+/* the new Veranda Dev is on the card: leave, and the desktop opens it */
+static void leave_new(void)
+{
+    unsigned char h;
+    modem_stop(1);
+    vr_cd(VR_DATA);
+    h = FOpen("START.REQ", 'w');
+    if (h >= 2) {
+        FWrite(h, APP_PATH "\r", sizeof APP_PATH);
+        FClose(h);
+    }
+#ifdef DEV_TEST
+    LogText("VDEV RESTART");
+#endif
+    EnterDeskTop();
+}
+
 #pragma rodata-name (pop)
 #pragma code-name (pop)
 
@@ -961,6 +1005,7 @@ static void verify_end(unsigned char readok)
         strcat(b, " installed");
         out(b);
         event("Installed (CRC-32 checked on the card; Veranda lists it at its next look).");
+        replaced_self();
         return;
     }
     out(b);
@@ -1483,7 +1528,9 @@ static void proto_line(void)
     } else if (!strcmp(w, "BYE")) {
         out("OK bye");
         hang_after = 1;
-    } else
+    } else if (!strcmp(w, "RESTART"))
+        ask_restart();
+    else
         err("what? (AUTH PUT INSTALL RUN GET LIST FETCH DEL RMDIR STAT BYE)");
 }
 

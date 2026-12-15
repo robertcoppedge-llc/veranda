@@ -279,6 +279,7 @@ void wifi_boot(void)
 {
     char ssid[33];
     prg_cold_back();                    /* a PRG's return AUTOBOOT, put back */
+    cstack_note();
     report(ask(ssid), ssid);
     lastTick = wifi_tick();
     /* the icon smoke's DUMP.TST: leave, so x16emu writes dump.bin
@@ -303,6 +304,7 @@ static void later(unsigned char quiet)
         return;
     lastTick = wifi_tick();
     follow(ask(ssid), ssid);
+    cstack_note();
 }
 
 void wifi_idle(unsigned char quiet)

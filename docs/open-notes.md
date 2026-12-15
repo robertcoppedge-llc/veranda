@@ -22,11 +22,11 @@ implementation permission: nothing below is built until Robert gives the go.
 
 ### Free icons on the desktop (Robert, 2026-12-13, t1268u/t1272u)
 
-The dock half of this note shipped in PR #8: a pin may be an application or a .PRG from the folder that is open, and clicking a pinned PRG uses the Run path. What is still open is a free icon on the desktop. The desktop still has only the fixed icons (card, printer, trash). The file-view overlay that draws those icons has no room left for more. A plain .PRG still shows the generic program icon.
+The dock half of this note shipped in PR #8: a pin may be an application or a .PRG from the folder that is open, and clicking a pinned PRG uses the Run path. What is still open is a free icon on the desktop. The desktop still has only the fixed icons (card, printer, trash). The overlay that draws the desktop (overlay 12) has a handful of bytes left, so a free icon wants its own overlay. A plain .PRG still shows the generic program icon.
 
 ### Wrapper for standard PRG apps (icons, maybe a window) (Robert, 2026-12-13, t1272u)
 
-- **Still open (2026-12-14).** The format decided for the name is a sidecar `NAME.WRAP` beside the PRG, one line `name=...`. `prg_wrap` in shell/wifiicon.c reads it. The Run dialog does not call it: overlay 17 (the file view, icons packed after the code) has no bytes left. The directory view does not show a wrapper icon. The program is still a full-screen PRG, not a window. Follow-ons in other repos are not started.
+- **Still open (2026-12-14).** The format decided for the name is a sidecar `NAME.WRAP` beside the PRG, one line `name=...`. `prg_wrap` in shell/wifiicon.c reads it. The Run dialog does not call it yet. Overlay 17 can grow now (the small icons are record 21), so the dialog hook is no longer blocked on bytes. The directory view does not show a wrapper icon. The program is still a full-screen PRG, not a window. Follow-ons in other repos are not started.
 - **Goal:** a wrapper that lets Veranda understand an ordinary X16 PRG app: give it an icon (and a name), and potentially load and show it in a window, instead of the generic PRG icon and the plain "Run?" prompt. The .cvt format (Veranda's native packed app file, GEOS style, program plus icons, runs as a window app) is the existing native route; full-screen games that take over the machine stay PRGs, so the wrapper has to describe them without turning them into window apps. The name format is the sidecar above; the icon and the dialog hook are what remain.
 - **Follow-ons once the wrapper exists (do not start before):**
   1. Each X16 app agent (snake-x16, star-trek-x16, aethelgard-x16, rage-rig-x16, enshit-x16, poh-x16 and the others) gets a note in its own open notes to adopt the wrapper.

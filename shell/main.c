@@ -46,7 +46,7 @@ unsigned char shell_start(unsigned char opts, const char *doc, const char *dir);
 
 struct win wins[NWIN];
 unsigned char front = 0xFF;
-unsigned char bIcons, bDesk, bTiles, bWin, bView, bDir, bFiles, bPrint, bMouse, bOps, bChrome, bBars, bTile, bWall, bDock, bLook3, bIc2, bPrg, bMenu, bWifi;
+unsigned char bIcons, bDesk, bTiles, bWin, bView, bDir, bFiles, bPrint, bMouse, bOps, bChrome, bBars, bTile, bWall, bDock, bLook3, bIc2, bPrg, bMenu, bWifi, bSm2;
 unsigned char pmPool[PM_POOL];             /* (V510, progs.c) the Veranda menu's list open: its table, its texts */
 unsigned char pmOk, pmRec;                 /* (progs.c) the categories read (bits), the recent items read */
 unsigned char wallMode = W_PATTERN, wallBank, guiOn;
@@ -1602,6 +1602,40 @@ static unsigned char ovl(unsigned char n)
     return r1L;
 }
 
+/* The C stack is __STACKSIZE__ bytes under $8800 (the Makefile). The bottom
+   of it, except the top 128 bytes this frame is using, is painted once.
+   A byte still $A5 was never written. The console line is the deepest
+   call so far, and the unpainted top counts as used. */
+extern char _STACKSTART__, _STACKSIZE__;   /* the linker's __STACKSTART__, __STACKSIZE__ */
+#define CSTACK_TOP ((unsigned)&_STACKSTART__)
+#define CSTACK_SIZE ((unsigned)&_STACKSIZE__)
+#define CSTACK_BASE ((unsigned char *)(CSTACK_TOP - CSTACK_SIZE))
+#define CSTACK_KEEP 0x80
+
+static unsigned int cstack_seen;
+
+static void cstack_paint(void)
+{
+    unsigned int i, n = CSTACK_SIZE - CSTACK_KEEP;
+    for (i = 0; i < n; ++i)
+        CSTACK_BASE[i] = 0xA5;
+}
+
+void cstack_note(void)
+{
+    unsigned int n = 0, u, watch = CSTACK_SIZE - CSTACK_KEEP;
+    char b[20];
+    while (n < watch && CSTACK_BASE[n] == 0xA5)
+        ++n;
+    u = CSTACK_SIZE - n;
+    if (u <= cstack_seen)
+        return;
+    cstack_seen = u;
+    strcpy(b, "SHELL CSTACK ");
+    utoa(u, b + 13, 10);
+    LogText(b);
+}
+
 /* the first start since Veranda started, on a card in the layout before
    V71 (a /VERANDA without .SYSTEM/LAYOUT.LOG) or V490 (without
    .SYSTEM/FOLDERS.LOG: the programs not in their category folders):
@@ -1659,6 +1693,7 @@ char bpath[24];                         /* (its paths: the kernel reads names be
 int main(void)
 {
     unsigned char m, vb, w;
+    cstack_paint();
 #ifdef BENCH
     bmark('M');
 #endif
@@ -1705,6 +1740,7 @@ int main(void)
     bPrg = ovl(17);             /* (V197) */
     bMenu = ovl(19);            /* (V510; record 18 is icons, V492) */
     bWifi = ovl(20);            /* the menu bar's Wi-Fi icon */
+    bSm2 = ovl(21);             /* the small icons that used to follow overlay 17 */
     bDock = bTile;              /* (the dock is in the tiles' overlay: V83) */
     appBank = bWin;
     RAMBANK = bWin;

@@ -743,7 +743,7 @@ static void shTiles(void)
    (Look 3, V151) 16 x 16 colour icons in the list, the small icons' view
    and the sidebar, 2 x 2 cards in row IROW under their ink: the shell's
    library of them (tools/mkicons3.py lib icons3s.txt: overlay record 15,
-   bank bLook3 + 3; V207: past NSM after overlay 17's code, bank bPrg; by class as the large ones, "*App" any other
+   bank bLook3 + 3; past NSM in record 21, bank bSm2; by class as the large ones, "*App" any other
    program); their tiles to VRAM when first drawn (the large ones'
    allocator). None (no room, Look 2): the caller draws Look 2's badge */
 
@@ -751,10 +751,9 @@ static void shTiles(void)
 #define SM_LEN  165             /* ... icon i at SM_AT + SM_LEN i: tiles n, the map (4), the ink (32), the tiles */
 #define NSM     46
 #define bSm     (bLook3 + 3)
-#define NOVF    21                      /* (V207) icons NSM and up: after prg.c's code (bank bPrg, */
-#define OVF     0x1100                  /* tools/mkicons3.py ovf: [count, keys] at OVF, icon j at (V305: was $1000; */
-                                        /* V421: $0C00 and 13, were $0F00 and 8; V492: $1100 and 21) */
-#define OVF_AT  (OVF + 1 + NOVF * 12)   /* OVF_AT + SM_LEN j) */
+#define NOVF    21                      /* icons NSM and up: record 21 (bank bSm2; they sat after */
+#define OVF     0                       /* prg.c until the file view ran out of room). [count, keys] */
+#define OVF_AT  (OVF + 1 + NOVF * 12)   /* at OVF, icon j at OVF_AT + SM_LEN j */
 
 #define NSMALL  (NSM + NOVF + NOWN)           /* (V715) then the files' own (shell.h: the desk bank's) */
 unsigned int smT[NSMALL];                       /* icon i's tiles in VRAM (0: not yet; 4 of them) */
@@ -769,7 +768,7 @@ static unsigned char smX[15];                   /* (V156, V207, V305) a plain fi
 static void smKeys(void)
 {
     bget(bSm, 0, buf, 1 + NSM * 12);
-    bget(bPrg, OVF, buf + 1 + NSM * 12, 1 + NOVF * 12);
+    bget(bSm2, OVF, buf + 1 + NSM * 12, 1 + NOVF * 12);
     smN = buf[0] + buf[1 + NSM * 12];   /* (tools/mkicons3.py lib: NSM, then the overflow's) */
 }
 
@@ -825,7 +824,7 @@ unsigned char ic3_small(unsigned char cx, unsigned int y, unsigned char w, unsig
     k = bSm;
     o = SM_AT + s * SM_LEN;
     if (s >= NSM) {
-        k = bPrg;
+        k = bSm2;
         o += OVF_AT - SM_AT - NSM * SM_LEN;     /* (OVF_AT + (s - NSM) SM_LEN, modulo 2^16) */
         if (s >= NSM + NOVF) {                  /* (V715) a file's own: the desk bank's (SO_ICONS + */
             k = bDesk;                          /* (s - NSM - NOVF) SM_LEN) */

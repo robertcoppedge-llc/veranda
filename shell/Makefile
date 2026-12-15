@@ -17,7 +17,7 @@ vrtile.o: $(SDK)/src/vrtile.c $(SDK)/include/vr.h
 	$(CC65) --code-name OVERLAY10 --rodata-name OVL10RO --bss-name OVL10BSS -c -o $@ $<
 
 shell.bin: $(SRC) shell.h winp.h icons.h tiles.h gui.inc vrtile.o
-	$(CC65) -C $(SDK)/cfg/app-c-ovl.cfg -m shell.map -o shell.bin $(SRC) vrtile.o $(SDK)/lib/veranda.lib
+	$(CC65) -C $(SDK)/cfg/app-c-ovl.cfg -Wl -D,__STACKSIZE__=0x0200 -m shell.map -o shell.bin $(SRC) vrtile.o $(SDK)/lib/veranda.lib
 
 # (V133) the colour icons' library: records 13 and 14; (V492) the rest,
 # the category folders' among them, record 18
@@ -28,15 +28,15 @@ icons3a.bin icons3b.bin icons3d.bin: icons3.txt $(SDK)/tools/mkicons3.py
 icons3c.bin: icons3s.txt $(SDK)/tools/mkicons3.py
 	python3 -I -B $(SDK)/tools/mkicons3.py lib icons3s.txt icons3c.bin
 
-# (V207) the small icons past record 15 (MIDI Player's ..., V492 the
-# category folders') after overlay 17's code (prg.c)
-shell.ovf.17: shell.bin icons3.txt icons3s.txt $(SDK)/tools/mkicons3.py
-	python3 -I -B $(SDK)/tools/mkicons3.py ovf shell.bin.17 shell.map icons3.txt icons3s.txt shell.ovf.17
+# the small icons past record 15, in their own record (21) so overlay 17
+# can use its whole bank
+icons3e.bin: icons3s.txt ../tools/mkicons3.py
+	python3 -I -B ../tools/mkicons3.py tail icons3s.txt icons3e.bin
 
-SHELL.cvt: shell.bin app.hdr icon.pbm icons3a.bin icons3b.bin icons3c.bin icons3d.bin shell.ovf.17
-	python3 -I -B $(SDK)/tools/vpack.py --load 0x0801 -o SHELL.cvt app.hdr shell.bin $(OVLS) icons3a.bin icons3b.bin icons3c.bin shell.bin.16 shell.ovf.17 icons3d.bin shell.bin.19 shell.bin.20
+SHELL.cvt: shell.bin app.hdr icon.pbm icons3a.bin icons3b.bin icons3c.bin icons3d.bin icons3e.bin
+	python3 -I -B $(SDK)/tools/vpack.py --load 0x0801 -o SHELL.cvt app.hdr shell.bin $(OVLS) icons3a.bin icons3b.bin icons3c.bin shell.bin.16 shell.bin.17 icons3d.bin shell.bin.19 shell.bin.20 icons3e.bin
 
 clean:
-	rm -f *.o shell.bin shell.bin.* shell.ovf.17 shell.map SHELL.cvt icons3a.bin icons3b.bin icons3c.bin icons3d.bin
+	rm -f *.o shell.bin shell.bin.* shell.ovf.17 shell.map SHELL.cvt icons3a.bin icons3b.bin icons3c.bin icons3d.bin icons3e.bin
 
 .PHONY: all clean

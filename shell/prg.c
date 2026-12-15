@@ -38,11 +38,9 @@
 #include "winp.h"
 #pragma code-name ("OVERLAY17")
 #pragma rodata-name ("OVL17RO")
-/* (V561) its variables (13 bytes) in main RAM's BSS, not OVL17BSS: this
-   overlay's record goes on past them (the small icons after its code,
-   mkicons3.py ovf), so the loader, which clears a bank after its record,
-   would not clear them when the kernel starts the desktop from its kept
-   overlays (they came as the file's zeros from the card) */
+/* Its variables stay in main RAM's BSS. The small icons that used to be
+   packed after this code are record 21 now, so this overlay may grow to
+   the end of its bank. */
 
 void boxPlain(void);
 unsigned char __fastcall__ dlg(const void *b);

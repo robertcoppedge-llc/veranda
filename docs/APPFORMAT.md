@@ -158,7 +158,7 @@ Calc, Solitaire, the players and the games); else the Look 2 tile.
 The small icons (16 x 16: the list, the small icons' view and the
 sidebar; DECISIONS V151) come from the shell's own library first, by
 the same class: `shell/icons3s.txt` (record 15 of `SHELL.cvt`, 46 icons;
-the rest, 21 at most, after overlay 17's code: DECISIONS V207). (V715)
+the rest, 21 at most, in record 21). (V715)
 A file whose class is not in it may carry its own, with bit 5 of the
 flags, in the 165 bytes before its colour icon, laid out as one record
 of the library:

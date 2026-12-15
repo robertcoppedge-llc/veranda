@@ -114,7 +114,8 @@ extern unsigned char front;             /* the window in front ($FF: none) */
 extern unsigned char bIcons;            /* the GEOS icons: window w's at w * 4096 */
 extern unsigned char bDesk;             /* the pinned applications' icons; at 1024 their tiles */
 extern unsigned char bTiles;            /* the applications' own tiles: window w's at w * 4096 */
-extern unsigned char bWin, bView, bDir, bFiles, bPrint, bMouse, bOps, bChrome, bBars, bTile, bWall, bDock, bLook3, bIc2, bPrg, bMenu, bWifi;   /* the overlays' banks */
+extern unsigned char bWin, bView, bDir, bFiles, bPrint, bMouse, bOps, bChrome, bBars, bTile, bWall, bDock, bLook3, bIc2, bPrg, bMenu, bWifi, bSm2;   /* the overlays' banks */
+void cstack_note(void);                          /* the C stack's deepest, on the console */
 extern unsigned char tileBuf[132];      /* a tile or a glyph as BitmapUp takes it */
 extern unsigned char pinTile[MAXPINS];  /* the pins' tiles (TL_*) */
 

@@ -1638,6 +1638,22 @@ def lib(src, outs):
     return sum(len(r) for r in recs), len(recs)
 
 
+def tail(small, out):
+    """the small icons past record 15, as their own record: [count, keys]
+    then each icon at 1 + OVF_SMN * 12. Overlay 17 no longer carries them."""
+    sm = read(small)[SM_MAX:]
+    if len(sm) > OVF_SMN:
+        raise SystemExit('mkicons3: %d small icons past the record (%d at most)' % (len(sm), OVF_SMN))
+    b = bytearray([len(sm)])
+    for n, kv, g in sm:
+        b += key(kv['for'])
+    b += bytes(1 + OVF_SMN * 12 - len(b))
+    for n, kv, g in sm:
+        b += pack(g)[0]
+    open(out, 'wb').write(bytes(b))
+    return len(sm)
+
+
 def ovf(code, mapf, big, small, out, nbig=3 * PER):
     """(V207) overlay 17's record (code) with the small icons of small
     past SM_MAX after it (V492: the large ones of big all in records 13,
@@ -1729,6 +1745,9 @@ def main():
     elif a[0] == 'lib':
         n, r = lib(a[1], a[2:])
         print('mkicons3: %d icons in %d records' % (n, r))
+    elif a[0] == 'tail' and len(a) == 3:
+        n = tail(a[1], a[2])
+        print('mkicons3: %d small icons in their own record' % n)
     elif a[0] == 'ovf' and len(a) == 6:
         nb, ns = ovf(*a[1:])
         print('mkicons3: overlay 17 with %d small icons after it' % ns)

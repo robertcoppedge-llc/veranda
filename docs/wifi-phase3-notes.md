@@ -230,5 +230,5 @@ Installed 16 Dec 2026 about 1:35 PM CT, 37,145 bytes, CRC-32 `f4f0da42`. 57600 w
 
 ## 13. A raw file body (2026-12-16)
 
-`ATF3` made every 254 bytes its own packet and its own XON, and that 75 ms stayed when several XONs were queued. The listener is now `ATF0`: after GO's OK, the file is a byte stream and Dev does not send XON while a session is open. The laptop still waits at each 1,024-byte ACK, which is the quiet gap for the card write. The transmit buffer is 524 bytes so the link ends at `$85ED`. The board run is 57600, then 115200. No STEP to 230400. The numbers go in [wifi-speed-reference.md](wifi-speed-reference.md).
+`ATF3` made every 254 bytes its own packet and its own XON, and that 75 ms stayed when several XONs were queued. A build set the listener to `ATF0` before `ATA`. Installed 16 Dec 2026 about 2:27 PM CT, 37,653 bytes, CRC-32 `36180159`. It greeted once and then port 6464 accepted and closed with no bytes. No control-file time. `ATF0` has to wait until the listen is up. This tree is the XON-burst Dev again so the next install answers. The note is in [wifi-speed-reference.md](wifi-speed-reference.md).
 

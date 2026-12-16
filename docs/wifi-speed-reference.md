@@ -29,7 +29,7 @@ Time is from the PUT through the `OK` CRC line. That includes the card reading t
 | UART receive interrupt | Same receive path. `ser_open` asks for IER `0x05` (received data and line status), as Term does with I on. The VERA line poll stays. Commit `64379d9`. Installed CRC-32 `ceb826cc`. Link still ends at `$85BA`. | Yes. 16 Dec 2026, about 1:06 PM CT. 57600, 115200, then 230400. |
 | Receive pump | Same interrupt and one XON ahead. During a PUT, Dev keeps reading the UART instead of returning to the kernel, so the next XON goes out while this packet's payload is still arriving. The rate line is not drawn during the PUT. Transmit buffer 940 bytes. Link ends at `$85E6`. Commit `91a74ac`. Installed CRC-32 `f4f0da42`. | Yes. 16 Dec 2026, about 1:36 PM CT. 57600 and 115200. The 230400 step did not come back. |
 | XON burst | Same pump. While a PUT is open, Dev asks for up to four packets at once (this one plus three XONs, about 1 KB), and only for bytes still inside the current 1,024-byte chunk. The card write still waits until nothing is in flight. Transmit buffer 620 bytes. Link ends at `$85D1`. Commit `55048bf`. Installed CRC-32 `25364de9`. | Yes. 16 Dec 2026, about 2:19 PM CT. 57600, then 115200. No step to 230400. |
-| Raw body | The modem is `ATF0`. After GO's OK, the file bytes are the socket stream, not 254-byte packets. The laptop still waits for an ACK every 1,024 bytes, and the card write still happens in that gap. Transmit buffer 524 bytes. Link ends at `$85ED`. | This build. 57600, then 115200. No step to 230400. |
+| Raw body | The modem was set to `ATF0` before it was told to listen. Transmit buffer 524 bytes. Link ends at `$85ED`. Commit `e346e0e`. Installed CRC-32 `36180159`. The source here is back to the XON burst, so the next install answers again. | Installed about 2:27 PM CT. It did not stay up. No control-file time. |
 
 ## Results
 
@@ -45,6 +45,7 @@ Time is from the PUT through the `OK` CRC line. That includes the card reading t
 | UART interrupt, restore | | 25.72 s, 2,548 B/s, card CRC matched | | | | Link left at 115200. File is `/DEV/CONTROL/CTRL64K.BIN` again |
 | Receive pump | 30.7 s, 2,133 B/s, card CRC matched | 25.5 s, 2,573 B/s, card CRC matched. STAT stayed `baud=115200` | STEP toward 230400 did not answer again. Port 6464 accepts and closes with no bytes | not tried | not tried | Last STAT before that STEP: `baud=115200`. The file had just CRC-matched |
 | XON burst | 30.5 s, 2,147 B/s, card CRC matched | 27.5 s, 2,384 B/s, card CRC matched. STAT stayed `baud=115200` | not tried | not tried | not tried | Link left at 115200. File is `/DEV/CONTROL/CTRL64K.BIN` |
+| Raw body | no time. The listener did not stay up | no time | not tried | not tried | not tried | One `VDEV1`, then port 6464 accepts and closes with no bytes |
 
 57600 on the packet-write path is about a third of the 5,760 B/s the wire can carry. The bank-hold samples at 57600 (1,975 and 1,963 B/s) sit in that same band. 115200 still closed the link, this time at 3.81 s, and Dev stepped back to 57600, so the faster rungs were not tried. At about 2,000 B/s, 3.81 s is roughly the first 8 KB. A 32 KB hold would not have been written yet. An 8 KB hold (one bank) would be flushing right then.
 
@@ -91,9 +92,11 @@ Installed about 2:18 PM CT, after a reset and opening Veranda Dev: `VERANDA/APPS
 
 57600 matches the receive-pump send (30.7 s). 115200 is about 2 s slower than that build's 25.5 s. Asking for four packets at once did not remove the 75 ms. The modem is not sending the burst back to back.
 
-## Raw body (16 Dec 2026)
+## Raw body, what the board did (16 Dec 2026)
 
-The listener is `ATF0`. The socket's bytes come through as themselves. After the GO command's OK, Dev counts the file off the UART until the size is in, and it does not send XON during the session. The laptop still sends 1,024 bytes and waits for ACK, so the card write still runs with nothing further in flight. The link ends at `$85ED`. Local check is the link and the pack check. The board run is 57600, then 115200, and it does not STEP to 230400.
+Installed about 2:27 PM CT: `VERANDA/APPS/Internet/Veranda Dev.cvt`, 37,653 bytes, CRC-32 `36180159`. The link ends at `$85ED`. The desktop was asked to open it again. One greeting, `VDEV1`, came back once. After that, port 6464 accepts and closes with no bytes. There is no control-file time. 57600 and 115200 were not run.
+
+`ATF0` was sent before the listen command. That is the step that took the modem out of the mode the listener was using. The file source is back to the XON-burst Dev, which was answering, so the next install can listen. A raw stream has to be turned on after the listen is up, not before it. A reset and opening Veranda Dev is what makes a greeting possible again. If the greeting is still missing, the Wi-Fi card needs a power cycle so the modem reboots, and then Veranda Dev is opened.
 
 ## Other files, not rows on this sheet
 

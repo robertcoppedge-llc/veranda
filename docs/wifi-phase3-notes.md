@@ -206,3 +206,5 @@ The card write is no longer in that window. `BankAlloc` takes 4 banks (32 KB), o
 
 `FWrite` reads the caller's bank. The flush maps the hold bank from main RAM and restores the overlay bank after. A copy routine in x16-lib would be a second copy of `BankCopy`, which is already resident and faster than a per-byte bank switch, and Dev has no room for it. Dev's transmit buffer is 1356 bytes so the link still ends at or before $85FF. A FETCH still fills four 256-byte reads when the buffer is empty.
 
+The control-file numbers, and the empty row for this bank-hold build, are in [wifi-speed-reference.md](wifi-speed-reference.md).
+

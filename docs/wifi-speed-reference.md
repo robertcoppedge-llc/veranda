@@ -28,7 +28,7 @@ Time is from the PUT through the `OK` CRC line. That includes the card reading t
 | One XON ahead | Same hold as the row above. While a PUT is open and this packet will not finish the chunk, the file, or the hold, the next XON goes out when the header arrives. Commit `abf6fcf`. Installed CRC-32 `c5488739`. Link ends at `$85BA`. | Yes. 16 Dec 2026, about 12:45 PM CT. 57600 only. |
 | UART receive interrupt | Same receive path. `ser_open` asks for IER `0x05` (received data and line status), as Term does with I on. The VERA line poll stays. Commit `64379d9`. Installed CRC-32 `ceb826cc`. Link still ends at `$85BA`. | Yes. 16 Dec 2026, about 1:06 PM CT. 57600, 115200, then 230400. |
 | Receive pump | Same interrupt and one XON ahead. During a PUT, Dev keeps reading the UART instead of returning to the kernel, so the next XON goes out while this packet's payload is still arriving. The rate line is not drawn during the PUT. Transmit buffer 940 bytes. Link ends at `$85E6`. Commit `91a74ac`. Installed CRC-32 `f4f0da42`. | Yes. 16 Dec 2026, about 1:36 PM CT. 57600 and 115200. The 230400 step did not come back. |
-| XON burst | Same pump. While a PUT is open, Dev asks for up to four packets at once (this one plus three XONs, about 1 KB), and only for bytes still inside the current 1,024-byte chunk. The card write still waits until nothing is in flight. Transmit buffer 620 bytes. Link ends at `$85D1`. | This build. 57600, then 115200. No step to 230400. The X16 is reset, then Veranda Dev is opened, before the install. |
+| XON burst | Same pump. While a PUT is open, Dev asks for up to four packets at once (this one plus three XONs, about 1 KB), and only for bytes still inside the current 1,024-byte chunk. The card write still waits until nothing is in flight. Transmit buffer 620 bytes. Link ends at `$85D1`. Commit `55048bf`. Installed CRC-32 `25364de9`. | Yes. 16 Dec 2026, about 2:19 PM CT. 57600, then 115200. No step to 230400. |
 
 ## Results
 
@@ -43,6 +43,7 @@ Time is from the PUT through the `OK` CRC line. That includes the card reading t
 | UART interrupt, first send | 30.86 s, 2,123 B/s, card CRC matched | 25.81 s, 2,539 B/s, card CRC matched. STAT stayed `baud=115200` | the X16 closed the connection at 2.44 s. STAT afterward: `baud=115200` | not tried | not tried | The 230400 send deleted the file. |
 | UART interrupt, restore | | 25.72 s, 2,548 B/s, card CRC matched | | | | Link left at 115200. File is `/DEV/CONTROL/CTRL64K.BIN` again |
 | Receive pump | 30.7 s, 2,133 B/s, card CRC matched | 25.5 s, 2,573 B/s, card CRC matched. STAT stayed `baud=115200` | STEP toward 230400 did not answer again. Port 6464 accepts and closes with no bytes | not tried | not tried | Last STAT before that STEP: `baud=115200`. The file had just CRC-matched |
+| XON burst | 30.5 s, 2,147 B/s, card CRC matched | 27.5 s, 2,384 B/s, card CRC matched. STAT stayed `baud=115200` | not tried | not tried | not tried | Link left at 115200. File is `/DEV/CONTROL/CTRL64K.BIN` |
 
 57600 on the packet-write path is about a third of the 5,760 B/s the wire can carry. The bank-hold samples at 57600 (1,975 and 1,963 B/s) sit in that same band. 115200 still closed the link, this time at 3.81 s, and Dev stepped back to 57600, so the faster rungs were not tried. At about 2,000 B/s, 3.81 s is roughly the first 8 KB. A 32 KB hold would not have been written yet. An 8 KB hold (one bank) would be flushing right then.
 
@@ -83,9 +84,11 @@ The next STEP, toward 230400, did not come back. For the minute after it, and ag
 
 The control file is 258 modem packets. The time above the wire is about 19 s at both 57600 and 115200, about 75 ms a packet, and it barely moved when the XON went out earlier or the receive loop stayed on the UART. Raising the baud only removed wire time (30.7 s down to 25.5 s, against 11.4 s and 5.7 s of payload on the wire). `ATS40` is already 254, the size these packets use. An ACK every 1,024 bytes and the card read-back are too few to be that 19 s.
 
-This build asks for up to four packets at once: the one just starting, plus three XONs, about 1 KB. It only asks for bytes still inside the laptop's current 1,024-byte chunk, and it still stops when the next chunk would not fit in the hold, so the card write has nothing in flight. The link ends at `$85D1`. Local check was the link and the pack check. The emulator smoke was not run.
+Installed about 2:18 PM CT, after a reset and opening Veranda Dev: `VERANDA/APPS/Internet/Veranda Dev.cvt`, 37,399 bytes, CRC-32 `25364de9`. The link ends at `$85D1`. Local check was the link and the pack check. The emulator smoke was not run.
 
-If the modem emits the burst back to back, the 75 ms is paid once a burst and the file should drop well under 25 s. If it stays near 25 s, the modem is not pipelining and the try after that is a raw stream for the file body only, with the laptop waiting at each 32 KB hold. The board run is 57600, then 115200, after a reset and opening Veranda Dev. It does not STEP to 230400.
+57600 was 30.5 s, 2,147 B/s. 115200 was 27.5 s, 2,384 B/s. Both matched the card CRC. STAT stayed at 115200. 230400 was not tried. The link was left at 115200, with `/DEV/CONTROL/CTRL64K.BIN` on the card.
+
+57600 matches the receive-pump send (30.7 s). 115200 is about 2 s slower than that build's 25.5 s. Asking for four packets at once did not remove the 75 ms. The modem is not sending the burst back to back. The try after this is a raw stream for the file body, with the laptop waiting at each 32 KB hold.
 
 ## Other files, not rows on this sheet
 

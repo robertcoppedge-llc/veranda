@@ -166,14 +166,33 @@ static unsigned char ask(char *ssid)
     return settle(wifi_rx(raw), ssid);
 }
 
-/* where the icon sits, from the kernel */
+/* the kernel's clock is "Mon 16 Nov  18:42", then a speaker.
+   176 pixels covers that clock. The icon sits 16 pixels left of the
+   speaker, on a card. A kernel that records the place (WifiBar) wins. */
+static unsigned int beside_clock(void)
+{
+    unsigned int x;
+    if (screenWidth < 512)
+        return 0;
+    x = screenWidth - 8 - 176;
+    x = (x - 22) & 0xFFF8;
+    if (x < 16)
+        return 0;
+    return x - 16;
+}
+
+/* where the icon sits. The kernel reports it when it has WifiBar.
+   The card's older kernel leaves the place at 0, so the bar is measured here. */
 static unsigned int place(void)
 {
-    unsigned char b[40];
+    unsigned char b[4];
     unsigned int x;
     b[0] = 1;
+    b[1] = b[2] = b[3] = 0;
     SysPrefs(SP_WIFI, b);
     x = b[1] | (unsigned int)b[2] << 8;
+    if (!x || x >= screenWidth)
+        x = beside_clock();
     /* the titles end near x=314. Below that the icon sits on File
        (a narrow screen, or a long clock). The smoke test wants 400-630. */
     if (x && x < 336)
@@ -268,7 +287,6 @@ static unsigned char mark(const char *name)
 
 static void report(unsigned char st, const char *ssid)
 {
-    unsigned char b[40];
     unsigned int x;
     if (st == 1) {
         strcpy(msg, "WIFI ICON JOINED ");
@@ -278,9 +296,7 @@ static void report(unsigned char st, const char *ssid)
     else
         strcpy(msg, "WIFI ICON DOWN");
     LogText(msg);
-    b[0] = 1;
-    SysPrefs(SP_WIFI, b);
-    x = b[1] | (unsigned int)b[2] << 8;
+    x = place();
     link = st == 1;
     paint(st, x);
     strcpy(msg, "WIFI ICON AT ");

@@ -172,7 +172,7 @@ static char logl[NLOG][64];     /* the window's log: the overlay stays mapped (L
 static char link_l[56];        /* "921600 baud, in N B/s  overruns N" */
 static unsigned long link_bps, link_bytes;
 static unsigned int link_b100, link_t0, link_oe, link_fail;
-static unsigned char link_arm, sweep_pending, step_pending;
+static unsigned char link_arm, sweep_pending, step_pending, slow_pending;
 #pragma bss-name (pop)
 static unsigned char nlog;
 enum { E_NONE, E_LAPTOP };
@@ -556,8 +556,11 @@ static void step(void)
     if (pst) {                          /* a packet's bytes stopped short (lost on the way): nothing would ever end it, and no */
         if ((unsigned int)(ser_frames - tb) > 120) {      /* XON goes out meanwhile, so the modem and this program would wait for each other */
             pst = 0;
-            if (session)
+            if (session) {
                 hang_after = 1;
+                if (link_b100 > 576)    /* one rung slower, once this session has hung up */
+                    slow_pending = 1;
+            }
             strcpy(msg, "A packet came short (lost ");
             utoa(ser_lost, msg + strlen(msg), 10);
             strcat(msg, ", overruns ");
@@ -1720,9 +1723,9 @@ static void tick_main(void)
         sweep_pending = 0;              /* the laptop has hung up: climb the rates */
         speed_sweep();
     }
-    if (step_pending && mst == M_RUN && !session && !pend_cid && !nwait &&
+    if ((step_pending || slow_pending) && mst == M_RUN && !session && !pend_cid && !nwait &&
         op == OP_NONE && qi == qn) {
-        step_pending = 0;
+        step_pending = 0;               /* slow_pending stays set: speed_step goes down */
         speed_step();
     }
     if (mst == M_SYNC) {
@@ -1874,10 +1877,8 @@ static void do_run(void)
 /* named consts: a string literal in here still lands in main RODATA */
 static const char k_not[] = "The modem is not up yet.";
 static const char k_wait[] = "Wait until the push finishes, then change the speed.";
-static const char k_leave[] = "The speed command did not leave the card. Still at the old rate.";
 static const char k_new[] = "The modem answered at the new rate.";
 static const char k_back[] = "That rate did not answer. Back at the previous one.";
-static const char k_up[] = "The modem is up at the new rate.";
 static const char k_down[] = "The modem did not answer. The card is back at the previous rate.";
 static const char k_baud[] = " baud, in ";
 static const char k_bps[] = " B/s";
@@ -2071,7 +2072,7 @@ static void speed_kept(unsigned int b100, const char *s)
 static void speed_step(void)
 {
     static const unsigned int lad[] = { 576, 1152, 2304, 4608, 9216 };
-    unsigned char i, ni = 0;
+    unsigned char i, ni = 0, down;
     unsigned int cur, nxt;
     if (!uart || mst != M_RUN) {
         say(k_not);
@@ -2081,14 +2082,22 @@ static void speed_step(void)
         say(k_wait);
         return;
     }
+    down = slow_pending;
+    slow_pending = 0;
     cur = link_b100 ? link_b100 : 576;
-    for (i = 0; i < 5; ++i)
-        if (lad[i] == cur)
-            ni = (unsigned char)((i + 1) % 5);
+    if (down) {
+        for (i = 1; i < 5; ++i)
+            if (lad[i] == cur)
+                ni = (unsigned char)(i - 1);
+    } else {
+        for (i = 0; i < 5; ++i)
+            if (lad[i] == cur)
+                ni = (unsigned char)((i + 1) % 5);
+    }
     nxt = lad[ni];
-    if (try_rate(cur, nxt))
+    if (nxt != cur && try_rate(cur, nxt))
         speed_kept(nxt, k_new);
-    else
+    else if (!down || nxt != cur)
         speed_kept(cur, k_back);
     listen_again();
 }

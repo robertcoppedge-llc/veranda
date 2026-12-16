@@ -364,12 +364,12 @@ static unsigned char stage[256];
 static unsigned int cid, pend_cid;      /* the session's channel; the one being checked */
 static char peer[16];
 static unsigned char inst;
-static unsigned char session, authed, hang_after, run_after, result_sent, relaunch, pulled;
+static unsigned char session, authed, hang_after, run_after, result_sent, relaunch, pulled; /* pulled: XONs sent, header not in yet */
 static unsigned int wait_id[2];        /* connections the modem is holding until this session ends */
 static unsigned char nwait;
 static unsigned long shot_left;         /* bytes of VRAM still to send (0: none) */
 static unsigned char vh, gh, lst;       /* the file read back from the card (verifying); FETCH: the file being read; LIST: a listing is open */
-static unsigned char txbuf[940];           /* a shot stops before a 256-byte read would pass the end */
+static unsigned char txbuf[620];           /* a shot stops before a 256-byte read would pass the end */
 static unsigned int txh, txt, sendn;
 
 static void sendstr(const char *s)
@@ -454,13 +454,14 @@ static void header(void)
     }
     if (op == OP_PULL)
         op = OP_NONE;
-    pulled = 0;
     if (n < 3)
         return;
     pid = v[0];
     pwant = v[1];
     pcrc = (unsigned char)v[2];
     plen = 0;
+    if (pulled)
+        --pulled;                       /* this header uses one XON from the burst */
     if (pwant && pwant <= 256) {
         pst = 1;
         tb = ser_frames;
@@ -627,7 +628,7 @@ static void step(void)
         return;
     }
     if (pulled)
-        return;                         /* this header already asked for the next packet */
+        return;                         /* a burst of XONs is already waiting on headers */
     if (session || ser_frames - t0 > 30) {      /* (listening: an XON now and then lets the modem speak) */
         ser_byte(XON);
         op = OP_PULL;
@@ -644,14 +645,13 @@ static unsigned int chunk;
 static unsigned char hold_bank, hold_nb; /* consecutive RAM banks for one PUT; 0: write each packet */
 static unsigned int hold_at;             /* bytes sitting in those banks, not on the card yet */
 
-/* the next packet, while this one is still arriving. Only mid-chunk, with the hold
-   banks taking the bytes, so the card write and the ACK stay in a quiet gap.
-   tick_main stays in its receive loop during a PUT, so this XON goes out while
-   the payload is still on the wire. One pass of the kernel per frame was late:
-   at 115200 the packet was already in the ring. */
+/* Up to four packets in flight (this one plus three XONs, about 1 KB). Only bytes
+   the laptop has already sent in this 1024-byte chunk, so an XON is not still
+   outstanding when the ACK goes out and the card is written. */
 static void pull_ahead(void)
 {
-    unsigned int cap;
+    unsigned int cap, at, spare;
+    unsigned long left;
     if (!session || !fh || !fwant || !hold_nb || hang_after || vh || gh || lst || shot_left)
         return;
     if (qi != qn || txt != txh)
@@ -661,9 +661,25 @@ static void pull_ahead(void)
     cap = (unsigned int)hold_nb << 13;
     if (hold_at + (CHUNK - chunk) + CHUNK > cap)
         return;
-    ser_byte(XON);
-    pulled = 1;
-    t0 = ser_frames;
+    at = (unsigned int)chunk + pwant + (unsigned int)pulled * 254u;
+    if (at >= CHUNK)
+        return;
+    spare = CHUNK - at;
+    left = fwant - fgot - pwant;
+    if ((unsigned long)pulled * 254u >= left)
+        return;
+    left -= (unsigned long)pulled * 254u;
+    if (left < spare)
+        spare = (unsigned int)left;
+    while (pulled < 3 && spare) {       /* this packet + 3 XONs = 4 packets */
+        ser_byte(XON);
+        ++pulled;
+        t0 = ser_frames;
+        if (spare > 254)
+            spare -= 254;
+        else
+            break;
+    }
 }
 static char proj[17], fname[17];
 /* (vh, the file read back from the card (verifying), 0 none: with the modem's variables above) */

@@ -364,12 +364,12 @@ static unsigned char stage[256];
 static unsigned int cid, pend_cid;      /* the session's channel; the one being checked */
 static char peer[16];
 static unsigned char inst;
-static unsigned char session, authed, hang_after, run_after, result_sent, relaunch;
+static unsigned char session, authed, hang_after, run_after, result_sent, relaunch, pulled;
 static unsigned int wait_id[2];        /* connections the modem is holding until this session ends */
 static unsigned char nwait;
 static unsigned long shot_left;         /* bytes of VRAM still to send (0: none) */
 static unsigned char vh, gh, lst;       /* the file read back from the card (verifying); FETCH: the file being read; LIST: a listing is open */
-static unsigned char txbuf[1356];          /* a shot stops before a 256-byte read would pass the end */
+static unsigned char txbuf[1004];          /* a shot stops before a 256-byte read would pass the end */
 static unsigned int txh, txt, sendn;
 
 static void sendstr(const char *s)
@@ -436,6 +436,7 @@ static unsigned int lnum(const char *s)
 
 static void proto_byte(unsigned char c);
 static void put_bytes(void);
+static void pull_ahead(void);
 
 static void header(void)
 {
@@ -453,6 +454,7 @@ static void header(void)
     }
     if (op == OP_PULL)
         op = OP_NONE;
+    pulled = 0;
     if (n < 3)
         return;
     pid = v[0];
@@ -462,6 +464,7 @@ static void header(void)
     if (pwant && pwant <= 256) {
         pst = 1;
         tb = ser_frames;
+        pull_ahead();
     }
 }
 
@@ -623,6 +626,8 @@ static void step(void)
         session_end();
         return;
     }
+    if (pulled)
+        return;                         /* this header already asked for the next packet */
     if (session || ser_frames - t0 > 30) {      /* (listening: an XON now and then lets the modem speak) */
         ser_byte(XON);
         op = OP_PULL;
@@ -638,6 +643,25 @@ static unsigned long fsize, fgot, fcrc, fwant;
 static unsigned int chunk;
 static unsigned char hold_bank, hold_nb; /* consecutive RAM banks for one PUT; 0: write each packet */
 static unsigned int hold_at;             /* bytes sitting in those banks, not on the card yet */
+
+/* the next packet, while this one is still arriving. Only mid-chunk, with the hold
+   banks taking the bytes, so the card write and the ACK stay in a quiet gap. */
+static void pull_ahead(void)
+{
+    unsigned int cap;
+    if (!session || !fh || !fwant || !hold_nb || hang_after || vh || gh || lst || shot_left)
+        return;
+    if (qi != qn || txt != txh)
+        return;
+    if ((unsigned int)chunk + pwant >= CHUNK || fgot + pwant >= fwant)
+        return;
+    cap = (unsigned int)hold_nb << 13;
+    if (hold_at + (CHUNK - chunk) + CHUNK > cap)
+        return;
+    ser_byte(XON);
+    pulled = 1;
+    t0 = ser_frames;
+}
 static char proj[17], fname[17];
 /* (vh, the file read back from the card (verifying), 0 none: with the modem's variables above) */
 static unsigned long vc, vgot, vnext;   /* its running CRC-32, bytes read, next WAIT */
@@ -768,6 +792,7 @@ static void session_start(void)
     pll = ptrunc = 0;
     fh = 0;
     hold_at = 0;
+    pulled = 0;
     txh = txt = 0;
     strcpy(msg, "The laptop connected from ");
     strcat(msg, peer);
@@ -793,6 +818,7 @@ static void session_end(void)
     }
     session = 0;
     hold_at = 0;
+    pulled = 0;
     inst = 0;
     blank_back();
     event("The connection ended.");

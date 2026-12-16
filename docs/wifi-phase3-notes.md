@@ -206,3 +206,9 @@ The card write is no longer in that window. `BankAlloc` takes 4 banks (32 KB), o
 
 `FWrite` reads the caller's bank. The flush maps the hold bank from main RAM and restores the overlay bank after. A copy routine in x16-lib would be a second copy of `BankCopy`, which is already resident and faster than a per-byte bank switch, and Dev has no room for it. Dev's transmit buffer is 1356 bytes so the link still ends at or before $85FF. A FETCH still fills four 256-byte reads when the buffer is empty.
 
+The control-file numbers, and the empty row for this bank-hold build, are in [wifi-speed-reference.md](wifi-speed-reference.md).
+
+## 9. One XON ahead during a PUT (2026-12-16)
+
+The bank hold left 57600 at about 1,970 B/s. Dev asks for one modem packet and waits until it is in before the next XON. A packet is at most 254 bytes, about 47 ms at 57600, and the control file took about 128 ms a packet. The next XON now goes out when that packet's header arrives, and only then: a file is open, the hold banks are in use, this packet will not finish the 1,024-byte chunk or the file, and the hold can take this chunk and the next. The ACK and the card write still run with no packet in flight. `net_ahead_on()` is not called. The board check is the control file at 57600. 115200 stays off until the UART's own receive interrupt is the thing under test. The transmit buffer is 1004 bytes so the link ends at `$85BA`. The running numbers are in [wifi-speed-reference.md](wifi-speed-reference.md).
+

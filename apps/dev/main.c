@@ -13,7 +13,11 @@
      laptop: AUTH <token>                    -> OK | ERR (hung up)
              PUT <project> <path> <size> <crc32 hex>
                                              -> GO | ERR <why>; then the bytes in
-                                                chunks of 1024, each -> ACK <bytes so far>;
+                                                chunks of 1024, each -> ACK <bytes so far>
+                                                (the card write waits in RAM banks until the
+                                                next chunk would not fit, then goes out
+                                                before that ACK, so the SD write is not
+                                                holding bytes that are still arriving);
                                                 at the end the file is read back from the card and
                                                 its CRC-32 checked, which takes a while for a big
                                                 file: WAIT <bytes read so far> every 4 KB meanwhile,
@@ -365,7 +369,7 @@ static unsigned int wait_id[2];        /* connections the modem is holding until
 static unsigned char nwait;
 static unsigned long shot_left;         /* bytes of VRAM still to send (0: none) */
 static unsigned char vh, gh, lst;       /* the file read back from the card (verifying); FETCH: the file being read; LIST: a listing is open */
-static unsigned char txbuf[1868];          /* (22 bytes given to the waiting connections and the screenshot) */
+static unsigned char txbuf[1356];          /* a shot stops before a 256-byte read would pass the end */
 static unsigned int txh, txt, sendn;
 
 static void sendstr(const char *s)
@@ -632,6 +636,8 @@ static unsigned char pll, ptrunc;
 static unsigned char fh;                /* the file being received */
 static unsigned long fsize, fgot, fcrc, fwant;
 static unsigned int chunk;
+static unsigned char hold_bank, hold_nb; /* consecutive RAM banks for one PUT; 0: write each packet */
+static unsigned int hold_at;             /* bytes sitting in those banks, not on the card yet */
 static char proj[17], fname[17];
 /* (vh, the file read back from the card (verifying), 0 none: with the modem's variables above) */
 static unsigned long vc, vgot, vnext;   /* its running CRC-32, bytes read, next WAIT */
@@ -761,6 +767,7 @@ static void session_start(void)
     pend_cid = 0;
     pll = ptrunc = 0;
     fh = 0;
+    hold_at = 0;
     txh = txt = 0;
     strcpy(msg, "The laptop connected from ");
     strcat(msg, peer);
@@ -785,6 +792,7 @@ static void session_end(void)
         lst = 0;
     }
     session = 0;
+    hold_at = 0;
     inst = 0;
     blank_back();
     event("The connection ended.");
@@ -872,6 +880,7 @@ static void c_put(char *p)
     fcrc = hexval(c);
     fgot = 0;
     chunk = 0;
+    hold_at = 0;
     fsize = 0xFFFFFFFFUL;
     strcpy(m, "Receiving /DEV/");
     strcat(m, a);
@@ -984,6 +993,7 @@ static void c_install(char *p)
     fcrc = hexval(c);
     fgot = 0;
     chunk = 0;
+    hold_at = 0;
     fsize = 0xFFFFFFFFUL;
     strcpy(m, "Installing ");
     strncat(m, idir + 1, 30);
@@ -1023,7 +1033,7 @@ static void ask_shot(void)
 static void shot_pump(void)
 {
     unsigned int n, i;
-    if (!shot_left || !session || hang_after || txh > 1400 || op != OP_NONE)
+    if (!shot_left || !session || hang_after || txh + 256 > sizeof txbuf || op != OP_NONE)
         return;
     n = shot_left > 256 ? 256 : (unsigned int)shot_left;
     for (i = 0; i < n; ++i)
@@ -1149,8 +1159,45 @@ static void write_fail(void)            /* the card did not take the bytes (full
     hang_after = 1;
 }
 
-/* the bytes of a packet (stage, plen): a file's go to the card in one write each (up to the chunk's end), and
-   a chunk's end is answered with ACK; the rest is the laptop's lines */
+/* FWrite reads the caller's bank. This runs in main RAM: map the hold bank, write $A000, restore. */
+static unsigned char hold_write(unsigned char bk, unsigned int n)
+{
+    unsigned char prev = RAMBANK;
+    unsigned char err;
+    RAMBANK = bk;
+    err = FWrite(fh, (void *)0xA000, n);
+    RAMBANK = prev;
+    return err;
+}
+
+/* stage is below $A000, so bank 0. BankCopy restores the caller's bank (the overlay, during a transfer). */
+static void hold_store(const unsigned char *src, unsigned int n)
+{
+    BankCopy((void *)src, (void *)(0xA000u + (hold_at & 8191u)), n, 0,
+             (unsigned char)(hold_bank + (hold_at >> 13)));
+    hold_at += n;
+}
+
+/* the laptop is waiting on ACK, or the file is complete: nothing new is in flight */
+static void hold_flush(void)
+{
+    unsigned int left = hold_at;
+    unsigned char bk = hold_bank;
+    while (left && !hang_after) {
+        unsigned int n = left > 8192u ? 8192u : left;
+        if (hold_write(bk, n)) {
+            write_fail();
+            break;
+        }
+        left -= n;
+        ++bk;
+    }
+    hold_at = 0;
+}
+
+/* the bytes of a packet (stage, plen): a file's bytes sit in the hold banks until the next 1024-byte
+   chunk would not fit (or the file ends), and that write happens before ACK, while the laptop waits.
+   With no hold bank, each slice is written at once. A chunk's end is answered with ACK. */
 static void put_bytes(void)
 {
     static char b[20];
@@ -1169,17 +1216,27 @@ static void put_bytes(void)
             n = (unsigned int)left;
         if (n > CHUNK - chunk)
             n = CHUNK - chunk;
-        if (FWrite(fh, stage + i, n)) {
+        if (hold_nb)
+            hold_store(stage + i, n);
+        else if (FWrite(fh, stage + i, n)) {
             write_fail();
             return;
         }
         i += n;
         fgot += n;
         chunk += n;
-        if (fgot == fwant)
+        if (fgot == fwant) {
+            if (hold_at)
+                hold_flush();
+            if (hang_after)
+                return;
             put_end();
-        else if (chunk == CHUNK) {
+        } else if (chunk == CHUNK) {
             chunk = 0;
+            if (hold_nb && hold_at + CHUNK > (unsigned int)hold_nb * 8192u)
+                hold_flush();
+            if (hang_after)
+                return;
             strcpy(b, "ACK ");
             ultoa(fgot, b + 4, 10);
             out(b);
@@ -1798,10 +1855,22 @@ static void modem_start(void)
         return;
     }
     ser_rxbank = bank;
+    hold_nb = 0;
+    hold_at = 0;
+    if ((hold_bank = BankAlloc(4)) != 0)
+        hold_nb = 4;                    /* 32 KB, eight chunks, then one card write */
+    else if ((hold_bank = BankAlloc(2)) != 0)
+        hold_nb = 2;
+    else if ((hold_bank = BankAlloc(1)) != 0)
+        hold_nb = 1;
     intFirstVector = VR_FN(SerIrq);
     asideVector = VR_FN(ser_aside);
     ser_fast = 1;
     if (ser_open(uart, ser_div(SER_X14, 1152), 0)) {
+        if (hold_nb) {
+            BankFree(hold_bank);
+            hold_nb = 0;
+        }
         uart = 0;
         return;
     }
@@ -1822,6 +1891,10 @@ static void modem_stop(unsigned char reset)
     ser_stop();
     intFirstVector = 0;
     asideVector = 0;
+    if (hold_nb) {
+        BankFree(hold_bank);
+        hold_nb = 0;
+    }
     BankFree(bank);
     mst = M_OFF;
 }
@@ -1888,8 +1961,8 @@ static unsigned char pace_of(unsigned int b100)
 {
     if (b100 >= 9216) return 4;         /* 921600: step 4 */
     if (b100 >= 4608) return 3;         /* 460800: step 8 */
-    if (b100 >= 2304) return 2;         /* 230400: step 15 */
-    return 1;                           /* 57600 and 115200: step 30 */
+    if (b100 >= 1152) return 2;         /* 115200 and 230400: step 15 (about 6 bytes a poll at 115200) */
+    return 1;                           /* 57600: step 30 */
 }
 
 static void apply_rate(unsigned int b100)

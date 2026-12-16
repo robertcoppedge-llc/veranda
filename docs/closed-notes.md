@@ -2,6 +2,12 @@
 
 These are notes that were addressed (done, fixed, or dropped) and moved out of [open-notes.md](open-notes.md) on 2026-12-13. Original wording and dates are kept. Nothing here is a to-do.
 
+## Caching a PUT while the SD card is written (Kevin, 2026-12-15)
+
+Addressed 2026-12-16 in PR #11 (https://github.com/robertcoppedge-llc/veranda/pull/11). Robert asked for the cache half after the 115200 control file died in the UART FIFO. The shared card interrupt in the same note is still open.
+
+Kevin said writing the SD card could be more clever about caching in memory. He did not describe the cache. Veranda Dev now keeps a PUT in RAM banks (4, or 2, or 1) and writes them only when the next 1024-byte chunk would not fit, or the file ends, and only then sends ACK. The laptop is waiting, so an SD write that holds interrupts off is not dropping bytes that are still arriving. The card read-back CRC-32 stays. 115200 polls on the same 15-step grid as 230400. See docs/wifi-phase3-notes.md, section 8.
+
 ## More than one connection at a time to Veranda Dev
 
 Addressed 2026-12-14 in PR #8 (https://github.com/robertcoppedge-llc/veranda/pull/8). A queue, not two sessions at once: Dev still serves one session, the modem holds up to two more, and the next is taken when the session ends. A third is hung up. SESS answers `OK wait=` and the count. D drops the session that is open. PUTs stay one at a time because there is still one session. There is no list of sessions in the Dev window.

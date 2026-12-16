@@ -1892,7 +1892,9 @@ static void modem_start(void)
     intFirstVector = VR_FN(SerIrq);
     asideVector = VR_FN(ser_aside);
     ser_fast = 1;
-    if (ser_open(uart, ser_div(SER_X14, 1152), 0)) {
+    /* Term's I: IER bits 0 and 2, received data and line status. SerIrq
+       already drains the FIFO on any interrupt. The VERA line poll stays. */
+    if (ser_open(uart, ser_div(SER_X14, 1152), 0x05)) {
         if (hold_nb) {
             BankFree(hold_bank);
             hold_nb = 0;

@@ -212,3 +212,7 @@ The control-file numbers, and the empty row for this bank-hold build, are in [wi
 
 The bank hold left 57600 at about 1,970 B/s. Dev asks for one modem packet and waits until it is in before the next XON. A packet is at most 254 bytes, about 47 ms at 57600, and the control file took about 128 ms a packet. The next XON now goes out when that packet's header arrives, and only then: a file is open, the hold banks are in use, this packet will not finish the 1,024-byte chunk or the file, and the hold can take this chunk and the next. The ACK and the card write still run with no packet in flight. `net_ahead_on()` is not called. Installed 16 Dec 2026 about 12:44 PM CT, CRC-32 `c5488739`. Two control-file sends at 57600 were each 30.9 s, about 2,120 B/s, card CRC matched. The bank-hold sends were 33.2–33.4 s. 115200 was not tried. The UART's own receive interrupt is still off. The transmit buffer is 1004 bytes so the link ends at `$85BA`. The running numbers are in [wifi-speed-reference.md](wifi-speed-reference.md).
 
+## 10. The UART's receive interrupt (2026-12-16)
+
+`ser_open` is now asked for IER `0x05`, the same bits Veranda Term uses when its I setting is on: received data available and receiver line status. `SerIrq` drains the FIFO on that interrupt as well as on VERA's line poll. 57600 is checked again so the file still finishes, then 115200. The 57600 time is not expected to fall to the wire rate. Kevin's shared card-status interrupt is not this pin. The numbers go in [wifi-speed-reference.md](wifi-speed-reference.md).
+

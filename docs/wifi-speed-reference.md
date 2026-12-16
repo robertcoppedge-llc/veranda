@@ -26,6 +26,7 @@ Time is from the PUT through the `OK` CRC line. That includes the card reading t
 | Packet write | Each received slice is `FWrite`n as it arrives. ACK every 1,024 bytes. 115200 uses the same 30-step poll as 57600 (`ser_fast` 1). A short packet above 57600 steps one baud rung down. Link ends at `$85FF`. Installed Dev CRC-32 `576e1434`. | Yes. 16 Dec 2026, about 11:30 AM CT. |
 | Bank hold | Up to 4 RAM banks (32 KB; else 16 KB, else 8 KB). ACK while the next 1,024-byte chunk still fits. When it would not, or the file ends, the banks are written, then ACK. 115200 uses the 15-step poll (`ser_fast` 2), the same grid as 230400. Read-back CRC-32 unchanged. Link ends at `$85DA`. Commit `dd74eff`. Installed CRC-32 `4c4a674f`. | Yes. 16 Dec 2026, about 12:13 PM CT. |
 | One XON ahead | Same hold as the row above. While a PUT is open and this packet will not finish the chunk, the file, or the hold, the next XON goes out when the header arrives. Commit `abf6fcf`. Installed CRC-32 `c5488739`. Link ends at `$85BA`. | Yes. 16 Dec 2026, about 12:45 PM CT. 57600 only. |
+| UART receive interrupt | Same receive path. `ser_open` asks for IER `0x05` (received data and line status), as Term does with I on. The VERA line poll stays. | This build. 57600, then 115200. |
 
 ## Results
 
@@ -55,7 +56,13 @@ This build does that inside Dev's own pull, and only while a PUT is open:
 
 `net_ahead_on()` stays off. It was removed from Update, FTP, Gemini, and Gopher because a pause on the real card, with the next packet already coming, dropped those sessions.
 
-Installed about 12:44 PM CT: `VERANDA/APPS/Internet/Veranda Dev.cvt`, 36,891 bytes, CRC-32 `c5488739`. Two sends of `CTRL64K.BIN` at 57600, both 30.9 s and both CRC-matched. 115200 was not tried. The UART's own receive interrupt is still off (`IER` 0). That is the remaining try for the rung that closes the link, and it is a separate change from this one.
+Installed about 12:44 PM CT: `VERANDA/APPS/Internet/Veranda Dev.cvt`, 36,891 bytes, CRC-32 `c5488739`. Two sends of `CTRL64K.BIN` at 57600, both 30.9 s and both CRC-matched. 115200 was not tried.
+
+## Next: the UART's receive interrupt (16 Dec 2026)
+
+57600 moved from about 1,970 B/s to about 2,120 B/s. The file still finishes at that rate, so the 16-byte FIFO is being emptied often enough there. 115200 has been closing the link: bytes arrive faster than the VERA line poll, and an SD write or a redraw that holds interrupts off overflows the FIFO. The chip can raise its own receive interrupt. Term already does this when its I setting is on: `ser_open`'s third argument `0x05` (IER bits 0 and 2, received data and line status). `SerIrq` already drains the FIFO whenever it runs. The line poll stays, so a missed interrupt is still caught.
+
+This does not aim at the rest of the 57600 gap. That clock is the packet turn-around, the ACK every 1,024 bytes, and the card read-back. The board check is `CTRL64K.BIN` at 57600 first, then 115200. Stop on the first rung that drops. Kevin's shared card-status interrupt is a different pin and stays open.
 
 ## Other files, not rows on this sheet
 

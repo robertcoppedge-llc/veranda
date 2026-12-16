@@ -78,6 +78,12 @@ Installed about 1:35 PM CT: `VERANDA/APPS/Internet/Veranda Dev.cvt`, 37,145 byte
 
 The next STEP, toward 230400, did not come back. For the minute after it, and again after that, TCP to port 6464 connects and closes with no bytes, so there is no STAT and no restored file from here. The last STAT before that STEP was `baud=115200`, and the control file had just been checked. A reset of the X16 is what brings Dev back to the modem. 460800 and 921600 were not tried.
 
+## Next: a burst of XONs (16 Dec 2026)
+
+The control file is 258 modem packets. The time above the wire is about 19 s at both 57600 and 115200, about 75 ms a packet, and it barely moved when the XON went out earlier or the receive loop stayed on the UART. Raising the baud only removed wire time (30.7 s down to 25.5 s, against 11.4 s and 5.7 s of payload on the wire). `ATS40` is already 254, the size these packets use. An ACK every 1,024 bytes and the card read-back are too few to be that 19 s.
+
+The next try asks for several packets at once. While a PUT is open and the hold can take them, Dev sends a short burst of XONs (4, which is about 1 KB) instead of one, and it still stops at the card write so nothing is in flight while the DOS has interrupts off. If the modem will emit those packets back to back, the 75 ms is paid once a burst and the file should drop well under 25 s. If it stays near 25 s, the modem will not pipeline and the try after that is a raw stream for the file body only (`ATF0`), with the laptop waiting at each 32 KB hold. The board run starts at 57600, then 115200. It does not STEP to 230400. The listener has to be answering again first, which takes a reset of the X16.
+
 ## Other files, not rows on this sheet
 
 These used the packet-write path. They are here so they are not pasted in as control-file numbers.

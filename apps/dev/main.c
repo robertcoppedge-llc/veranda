@@ -56,8 +56,8 @@
    bytes at most (Veranda's shell's limit beside the kept Veranda).
 
    The modem: Zimodem's command mode as Veranda Term's tcp.c drives it on
-   the real card (ATE0V1X1Q0&M&D, ATS40=254S45=0, ATF0: the socket's
-   bytes stream, no packet and no XON, ATT<n> to send; MIT, Copyright (c)
+   the real card (ATE0V1X1Q0&M&D, ATS40=254S45=0, ATF3: a packet
+   "[ id size crc8 ]" for each XON, ATT<n> to send; MIT, Copyright (c)
    2026 Marcin Spoczynski, rewritten here for one incoming connection).
    Running the program: Veranda's shell's way (shell/prg.c: ToBASIC with
    TOBASIC_KEEP and BASIC's EXEC from bank RB at $BF00, same licence and
@@ -365,12 +365,11 @@ static unsigned int cid, pend_cid;      /* the session's channel; the one being 
 static char peer[16];
 static unsigned char inst;
 static unsigned char session, authed, hang_after, run_after, result_sent, relaunch, pulled; /* pulled: XONs sent, header not in yet */
-static unsigned char raw, nskip, skipb[2]; /* raw: 0 off, 1 the GO answer, 2 the file */
 static unsigned int wait_id[2];        /* connections the modem is holding until this session ends */
 static unsigned char nwait;
 static unsigned long shot_left;         /* bytes of VRAM still to send (0: none) */
 static unsigned char vh, gh, lst;       /* the file read back from the card (verifying); FETCH: the file being read; LIST: a listing is open */
-static unsigned char txbuf[524];           /* a shot stops before a 256-byte read would pass the end */
+static unsigned char txbuf[620];           /* a shot stops before a 256-byte read would pass the end */
 static unsigned int txh, txt, sendn;
 
 static void sendstr(const char *s)
@@ -436,7 +435,7 @@ static unsigned int lnum(const char *s)
 }
 
 static void proto_byte(unsigned char c);
-static void put_bytes(const unsigned char *src, unsigned int len);
+static void put_bytes(void);
 static void pull_ahead(void);
 
 static void header(void)
@@ -484,7 +483,7 @@ static void packet(void)
     }
     if (!session || pid != cid)
         return;
-    put_bytes(stage, plen);
+    put_bytes();
 }
 
 static void line_in(void)
@@ -630,7 +629,7 @@ static void step(void)
     }
     if (pulled)
         return;                         /* a burst of XONs is already waiting on headers */
-    if (!session && ser_frames - t0 > 30) { /* listening: an XON lets the modem speak. In a session it would be a data byte. */
+    if (session || ser_frames - t0 > 30) {      /* (listening: an XON now and then lets the modem speak) */
         ser_byte(XON);
         op = OP_PULL;
         t0 = ser_frames;
@@ -646,9 +645,41 @@ static unsigned int chunk;
 static unsigned char hold_bank, hold_nb; /* consecutive RAM banks for one PUT; 0: write each packet */
 static unsigned int hold_at;             /* bytes sitting in those banks, not on the card yet */
 
-/* ATF0 streams the file. An XON is not a packet request, so nothing is pulled ahead. */
+/* Up to four packets in flight (this one plus three XONs, about 1 KB). Only bytes
+   the laptop has already sent in this 1024-byte chunk, so an XON is not still
+   outstanding when the ACK goes out and the card is written. */
 static void pull_ahead(void)
 {
+    unsigned int cap, at, spare;
+    unsigned long left;
+    if (!session || !fh || !fwant || !hold_nb || hang_after || vh || gh || lst || shot_left)
+        return;
+    if (qi != qn || txt != txh)
+        return;
+    if ((unsigned int)chunk + pwant >= CHUNK || fgot + pwant >= fwant)
+        return;
+    cap = (unsigned int)hold_nb << 13;
+    if (hold_at + (CHUNK - chunk) + CHUNK > cap)
+        return;
+    at = (unsigned int)chunk + pwant + (unsigned int)pulled * 254u;
+    if (at >= CHUNK)
+        return;
+    spare = CHUNK - at;
+    left = fwant - fgot - pwant;
+    if ((unsigned long)pulled * 254u >= left)
+        return;
+    left -= (unsigned long)pulled * 254u;
+    if (left < spare)
+        spare = (unsigned int)left;
+    while (pulled < 3 && spare) {       /* this packet + 3 XONs = 4 packets */
+        ser_byte(XON);
+        ++pulled;
+        t0 = ser_frames;
+        if (spare > 254)
+            spare -= 254;
+        else
+            break;
+    }
 }
 static char proj[17], fname[17];
 /* (vh, the file read back from the card (verifying), 0 none: with the modem's variables above) */
@@ -781,7 +812,6 @@ static void session_start(void)
     fh = 0;
     hold_at = 0;
     pulled = 0;
-    raw = 0;
     txh = txt = 0;
     strcpy(msg, "The laptop connected from ");
     strcat(msg, peer);
@@ -808,7 +838,6 @@ static void session_end(void)
     session = 0;
     hold_at = 0;
     pulled = 0;
-    raw = 0;
     inst = 0;
     blank_back();
     event("The connection ended.");
@@ -903,10 +932,6 @@ static void c_put(char *p)
     strcat(m, "/");
     strncat(m, b, 40);
     event(m);
-    if (fwant) {
-        raw = 1;                        /* the next OK is the GO answer; then the bytes are the file */
-        nskip = 0;
-    }
     out("GO");
     if (!fwant)
         proto_byte(0);                  /* (an empty file: done at once) */
@@ -1020,8 +1045,6 @@ static void c_install(char *p)
     strcat(m, "/");
     strncat(m, iname, 30);
     event(m);
-    raw = 1;
-    nskip = 0;
     out("GO");
 }
 
@@ -1157,7 +1180,6 @@ static void verify_slice(void)
 
 static void put_end(void)
 {
-    raw = 0;
     FClose(fh);
     fh = FOpen(fname, 'r');             /* the card's bytes, read back */
     vc = 0xFFFFFFFFUL;
@@ -1174,7 +1196,6 @@ static void put_end(void)
 
 static void write_fail(void)            /* the card did not take the bytes (full?): the rest of the file is dropped */
 {
-    raw = 0;
     FClose(fh);
     fh = 0;
     FDelete(fname);
@@ -1219,30 +1240,30 @@ static void hold_flush(void)
     hold_at = 0;
 }
 
-/* a file's bytes sit in the hold banks until the next 1024-byte
+/* the bytes of a packet (stage, plen): a file's bytes sit in the hold banks until the next 1024-byte
    chunk would not fit (or the file ends), and that write happens before ACK, while the laptop waits.
    With no hold bank, each slice is written at once. A chunk's end is answered with ACK. */
-static void put_bytes(const unsigned char *src, unsigned int len)
+static void put_bytes(void)
 {
     static char b[20];
     unsigned int i = 0, n;
     unsigned long left;
-    while (i < len) {
+    while (i < plen) {
         if (hang_after)
             return;
         if (!fh || !fwant) {
-            proto_byte(src[i++]);
+            proto_byte(stage[i++]);
             continue;
         }
         left = fwant - fgot;
-        n = len - i;
+        n = plen - i;
         if ((unsigned long)n > left)
             n = (unsigned int)left;
         if (n > CHUNK - chunk)
             n = CHUNK - chunk;
         if (hold_nb)
-            hold_store(src + i, n);
-        else if (FWrite(fh, (void *)(src + i), n)) {
+            hold_store(stage + i, n);
+        else if (FWrite(fh, stage + i, n)) {
             write_fail();
             return;
         }
@@ -1767,45 +1788,6 @@ again:
     while ((n = ser_get(rx, sizeof rx)) != 0) {
         link_bytes += n;                /* overlay BSS: tick() has that bank in */
         for (i = 0; i < n; ++i) {
-            if (raw == 2 && fh && fwant && fgot < fwant) {
-                unsigned long left = fwant - fgot;
-                t = n - i;
-                if ((unsigned long)t > left)
-                    t = (unsigned int)left;
-                put_bytes(rx + i, t);
-                i += t - 1;
-                if (!fh || fgot >= fwant)
-                    raw = 0;
-                continue;
-            }
-            if (raw == 1) {             /* the GO command's OK, then the file. A blank line before OK is the modem's. */
-                c = rx[i];
-                if (c == 13 || c == 10) {
-                    if (nskip == 2 && skipb[0] == 'O' && skipb[1] == 'K')
-                        raw = 2;
-                    else if (nskip) {
-                        put_bytes(skipb, nskip);
-                        if (fh && fgot < fwant)
-                            put_bytes(&c, 1);
-                        raw = 2;
-                    }
-                    nskip = 0;
-                } else if (nskip == 0 && c == 'O')
-                    skipb[nskip++] = c;
-                else if (nskip == 1 && skipb[0] == 'O' && c == 'K')
-                    skipb[nskip++] = c;
-                else {
-                    if (nskip)
-                        put_bytes(skipb, nskip);
-                    nskip = 0;
-                    if (fh && fgot < fwant)
-                        put_bytes(&c, 1);
-                    raw = 2;
-                }
-                if (!fh || (fwant && fgot >= fwant))
-                    raw = 0;
-                continue;
-            }
             if (pst) {
                 if (lastcr) {               /* "[ id n crc ]" CR LF: the packet's bytes start after the LF */
                     lastcr = 0;
@@ -1856,7 +1838,7 @@ again:
             mst = M_RUN;
             add("ATE0V1X1Q0&M&D");
             add("ATS40=254S45=0S0=1S41=0");
-            add("ATF0");            /* stream the socket; a file is not one XON per 254 bytes */
+            add("ATF3");
             add("ATH");
             add("ATI2");
             add_num("ATA", port);

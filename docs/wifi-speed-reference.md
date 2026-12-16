@@ -25,7 +25,7 @@ Time is from the PUT through the `OK` CRC line. That includes the card reading t
 | --- | --- | --- |
 | Packet write | Each received slice is `FWrite`n as it arrives. ACK every 1,024 bytes. 115200 uses the same 30-step poll as 57600 (`ser_fast` 1). A short packet above 57600 steps one baud rung down. Link ends at `$85FF`. Installed Dev CRC-32 `576e1434`. | Yes. 16 Dec 2026, about 11:30 AM CT. |
 | Bank hold | Up to 4 RAM banks (32 KB; else 16 KB, else 8 KB). ACK while the next 1,024-byte chunk still fits. When it would not, or the file ends, the banks are written, then ACK. 115200 uses the 15-step poll (`ser_fast` 2), the same grid as 230400. Read-back CRC-32 unchanged. Link ends at `$85DA`. Commit `dd74eff`. Installed CRC-32 `4c4a674f`. | Yes. 16 Dec 2026, about 12:13 PM CT. |
-| One XON ahead | Same hold as the row above. While a PUT is open and this packet will not finish the chunk, the file, or the hold, the next XON goes out when the header arrives. 57600 only for the board check. | This build. |
+| One XON ahead | Same hold as the row above. While a PUT is open and this packet will not finish the chunk, the file, or the hold, the next XON goes out when the header arrives. Commit `abf6fcf`. Installed CRC-32 `c5488739`. Link ends at `$85BA`. | Yes. 16 Dec 2026, about 12:45 PM CT. 57600 only. |
 
 ## Results
 
@@ -35,10 +35,14 @@ Time is from the PUT through the `OK` CRC line. That includes the card reading t
 | Packet write, restore | 33.2 s, 1,976 B/s, card CRC matched. Fetch of all 65,536 bytes matched the laptop copy | | | | | Link left at 57600 |
 | Bank hold, first send | 33.17 s, 1,975 B/s, card CRC matched | STAT said `baud=115200`, then the X16 closed the connection at 3.81 s. STAT afterward: `baud=57600` | not tried | not tried | not tried | The failed send deleted the file. The script's fetch then got `ERR no such file`. |
 | Bank hold, restore | 33.4 s, 1,963 B/s, card CRC matched | | | | | Link left at 57600. File is `/DEV/CONTROL/CTRL64K.BIN` again |
+| One XON ahead, first send | 30.9 s, 2,122 B/s, card CRC matched | not tried | not tried | not tried | not tried | STAT before the send: `baud=57600` |
+| One XON ahead, second send | 30.9 s, 2,121 B/s, card CRC matched | | | | | Link left at 57600. File is `/DEV/CONTROL/CTRL64K.BIN` |
 
 57600 on the packet-write path is about a third of the 5,760 B/s the wire can carry. The bank-hold samples at 57600 (1,975 and 1,963 B/s) sit in that same band. 115200 still closed the link, this time at 3.81 s, and Dev stepped back to 57600, so the faster rungs were not tried. At about 2,000 B/s, 3.81 s is roughly the first 8 KB. A 32 KB hold would not have been written yet. An 8 KB hold (one bank) would be flushing right then.
 
-## Next: one XON ahead, 57600 only (16 Dec 2026)
+The two XON-ahead sends agree with each other: 30.9 s, about 2,120 B/s. That is about 2.3 s under the bank-hold sends, and still about a third of the 5,760 B/s the wire can carry. The turn-round the emulator hid (59 ms a packet down to 49 ms) did not show up as a line-rate transfer on this card.
+
+## One XON ahead, what was tried (16 Dec 2026)
 
 The bank hold did not move 57600. The receive path asks the modem for one packet, then waits until those bytes are in before it asks again. Zimodem is in `ATF3`: one XON, then at most 254 bytes (`ATS40=254`). A 254-byte packet is about 47 ms on the wire at 57600. This control file took about 128 ms a packet, which is the roughly 2,000 B/s on every row above. Veranda measured the same gap: an XON after each packet was 59 ms in the emulator, and sending the next XON when the header arrives brought that to 49 ms (`docs/NET.md`, `net_ahead_on()`).
 
@@ -51,7 +55,7 @@ This build does that inside Dev's own pull, and only while a PUT is open:
 
 `net_ahead_on()` stays off. It was removed from Update, FTP, Gemini, and Gopher because a pause on the real card, with the next packet already coming, dropped those sessions.
 
-The board check is `CTRL64K.BIN` at 57600 only. 115200 waits. One packet already ahead puts more bytes in the 16-byte FIFO, and that rung already closes the link. The later try for 115200 is the UART's own receive interrupt, which is still off (`IER` 0).
+Installed about 12:44 PM CT: `VERANDA/APPS/Internet/Veranda Dev.cvt`, 36,891 bytes, CRC-32 `c5488739`. Two sends of `CTRL64K.BIN` at 57600, both 30.9 s and both CRC-matched. 115200 was not tried. The UART's own receive interrupt is still off (`IER` 0). That is the remaining try for the rung that closes the link, and it is a separate change from this one.
 
 ## Other files, not rows on this sheet
 

@@ -171,8 +171,8 @@ static char ip[16], msg[80];
 static char logl[NLOG][64];     /* the window's log: the overlay stays mapped (LoadOverlay), and main RAM is full */
 static char link_l[56];        /* "921600 baud, in N B/s  overruns N" */
 static unsigned long link_bps, link_bytes;
-static unsigned int link_b100, link_t0, link_oe;
-static unsigned char link_arm;
+static unsigned int link_b100, link_t0, link_oe, link_fail;
+static unsigned char link_arm, sweep_pending;
 #pragma bss-name (pop)
 static unsigned char nlog;
 enum { E_NONE, E_LAPTOP };
@@ -191,6 +191,7 @@ static void link_line(void);
 static void link_init(void);
 static void link_note(void);
 static void speed_step(void);
+static void speed_sweep(void);
 static void call_ovl(void (*fn)(void))
 {
     unsigned char b = RAMBANK;
@@ -287,7 +288,9 @@ static void say(const char *s)
 
 /*---------------------------------------------------------------- CRCs */
 static unsigned long crc32t[16];          /* (a nibble at a time: 64 bytes, not 1 KB: the program's RAM is tight) */
+#pragma bss-name (push, "OVL1BSS")           /* (CRC-8: tick() has this bank in; main RAM stops at $85FF) */
 static unsigned char crc8t[256];
+#pragma bss-name (pop)
 static void crc_init(void)
 {
     unsigned int i;
@@ -1544,7 +1547,7 @@ static void c_get(char *p)
 static void proto_line(void)
 {
     char *p = pl, *w;
-    static char b[60];
+    static char b[96];
     w = word(&p);
     if (!authed) {
         if (!strcmp(w, "AUTH") && !strcmp(word(&p), token)) {
@@ -1583,7 +1586,17 @@ static void proto_line(void)
         strcat(b, " last=");
         strcat(b, last[0] ? last : "-");
         strcat(b, result_there(last) ? " result=1" : " result=0");
+        strcat(b, " baud=");
+        ultoa((unsigned long)(link_b100 ? link_b100 : 576) * 100UL, b + strlen(b), 10);
+        if (link_fail) {
+            strcat(b, " fail=");
+            ultoa((unsigned long)link_fail * 100UL, b + strlen(b), 10);
+        }
         out(b);
+    } else if (!strcmp(w, "SWEEP")) {
+        sweep_pending = 1;              /* after this session ends: ATB must not go out as a laptop byte */
+        out("OK sweep");
+        hang_after = 1;
     } else if (!strcmp(w, "BYE")) {
         out("OK bye");
         hang_after = 1;
@@ -1684,6 +1697,11 @@ static void tick_main(void)
             break;
     }
     link_note();
+    if (sweep_pending && mst == M_RUN && !session && !pend_cid && !nwait &&
+        op == OP_NONE && qi == qn) {
+        sweep_pending = 0;              /* the laptop has hung up: climb the rates */
+        speed_sweep();
+    }
     if (mst == M_SYNC) {
         c = ser_sync_tick(sreply);
         sreply = 0;
@@ -1968,6 +1986,54 @@ static unsigned char probe_at(unsigned int b100)
     return wait_ok(45);
 }
 
+/* ATA<port> again: a baud change can drop the listen, and the laptop is coming back. */
+static void listen_again(void)
+{
+    unsigned int v = port;
+    unsigned char d[5], n = 0;
+    ser_byte('A');
+    ser_byte('T');
+    ser_byte('A');
+    do {
+        d[n++] = (unsigned char)('0' + (v % 10));
+        v /= 10;
+    } while (v && n < 5);
+    while (n)
+        ser_byte(d[--n]);
+    ser_byte(13);
+    wait_sent();
+    wait_ok(20);
+}
+
+/* 1 if the modem answers at nxt. A miss puts the UART back at cur. */
+static unsigned char try_rate(unsigned int cur, unsigned int nxt)
+{
+    unsigned int t;
+    rx_drop();
+    send_atb(nxt);
+    if (!wait_sent())
+        return 0;
+    if (wait_ok(8)) {                   /* some modems say OK, then switch */
+        t = ser_frames;
+        while ((unsigned int)(ser_frames - t) < 15)
+            ;
+        apply_rate(nxt);
+        if (probe_at(nxt))
+            return 1;
+        probe_at(cur);
+        return 0;
+    }
+    apply_rate(nxt);                    /* others answer only at the new rate */
+    if (wait_ok(40))
+        return 1;
+    if (probe_at(cur))
+        return 0;
+    if (probe_at(nxt))
+        return 1;
+    apply_rate(cur);
+    return 0;
+}
+
 static void speed_kept(unsigned int b100, const char *s)
 {
     link_b100 = b100;
@@ -1997,27 +2063,48 @@ static void speed_step(void)
         if (lad[i] == cur)
             ni = (unsigned char)((i + 1) % 5);
     nxt = lad[ni];
-    rx_drop();
-    send_atb(nxt);
-    if (!wait_sent()) {
-        say(k_leave);
-        return;
-    }
-    apply_rate(nxt);
-    if (wait_ok(45)) {
+    if (try_rate(cur, nxt))
         speed_kept(nxt, k_new);
-        return;
-    }
-    if (probe_at(cur)) {
+    else
         speed_kept(cur, k_back);
+    listen_again();
+}
+
+/* from 57600 upward. The first rate that does not answer is not left on the card. */
+static void speed_sweep(void)
+{
+    static const unsigned int lad[] = { 576, 1152, 2304, 4608, 9216 };
+    unsigned char i;
+    unsigned int cur;
+    char note[56];
+    if (!uart || mst != M_RUN) {
+        say(k_not);
         return;
     }
-    if (probe_at(nxt)) {
-        speed_kept(nxt, k_up);
+    link_fail = 0;
+    if (!probe_at(576)) {
+        apply_rate(576);
+        speed_kept(576, k_down);
+        listen_again();
         return;
     }
-    apply_rate(cur);
-    speed_kept(cur, k_down);
+    cur = 576;
+    for (i = 1; i < 5; ++i) {
+        if (!try_rate(cur, lad[i])) {
+            link_fail = lad[i];
+            break;
+        }
+        cur = lad[i];
+    }
+    ultoa((unsigned long)cur * 100UL, note, 10);
+    strcat(note, " held");
+    if (link_fail) {
+        strcat(note, ", ");
+        ultoa((unsigned long)link_fail * 100UL, note + strlen(note), 10);
+        strcat(note, " failed");
+    }
+    speed_kept(cur, note);
+    listen_again();
 }
 
 #pragma rodata-name (pop)
@@ -2151,7 +2238,7 @@ int main(void)
     right = (win.x + win.w) * 8 - 2;
     top = vr_win_top(&win);
     bottom = vr_win_bottom(&win);
-    crc_init();
+    call_ovl(crc_init);                 /* the CRC-8 table is in the overlay's bank */
     cfg_load();
     call_ovl(link_init);
     strcpy(msg, "Looking for the Wi-Fi card...");

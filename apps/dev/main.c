@@ -22,6 +22,11 @@
                                                 its CRC-32 checked, which takes a while for a big
                                                 file: WAIT <bytes read so far> every 4 KB meanwhile,
                                                 then OK <crc32> | ERR crc.
+             SINK <size> <crc32>                -> GO | ERR; the bytes as PUT, ACK every 1024, but
+                                                nothing is written and nothing is read back. The
+                                                CRC-32 is of the bytes as they arrived. OK <crc32>
+                                                | ERR crc. This is the Wi-Fi measurement: the card
+                                                is not in the time.
                                                 <path> is a file name, or (V2, "sub=1" in the hello)
                                                 folders and a name: CAVES/X.BD (at most 3 folders; each
                                                 name 1 to 16 of A-Z a-z 0-9 - _ . and not starting
@@ -174,7 +179,7 @@ static void cfg_load(void)
 static struct vrwin win = { 6, 4, 68, 52, 0, 2, VW_CLOSE | VW_FRAME | VW_SHADOW };
 static unsigned int left, right, top, bottom;
 static char ip[16], msg[80];
-#define NLOG 9
+#define NLOG 3          /* SINK's code is in this bank; nine lines no longer fit beside it */
 #pragma bss-name (push, "OVL1BSS")
 static char logl[NLOG][64];     /* the window's log: the overlay stays mapped (LoadOverlay), and main RAM is full */
 static char link_l[56];        /* "921600 baud, in N B/s  overruns N" */
@@ -370,12 +375,14 @@ static char peer[16];
 static unsigned char inst;
 static unsigned char session, authed, hang_after, run_after, result_sent, relaunch, pulled; /* pulled: XONs sent, header not in yet */
 static unsigned char stream;            /* 0 off; 1 GO answered, send AT&K0; 2 that command is out; 3 packets, no XON */
+static unsigned char sink;              /* 1: the bytes are CRC'd and not written */
+static unsigned long sinkcrc;
 static unsigned int wait_id[2];        /* connections the modem is holding until this session ends */
 static unsigned char nwait;
 static unsigned long shot_left;         /* bytes of VRAM still to send (0: none) */
 static unsigned char fh;                /* the file being received */
 static unsigned char vh, gh, lst;       /* the file read back from the card (verifying); FETCH: the file being read; LIST: a listing is open */
-static unsigned char txbuf[420];           /* a shot's 256-byte read still fits; the stream switch stays under the stack at $8600 */
+static unsigned char txbuf[296];           /* a shot's 256-byte read still fits; SINK stays under the stack at $8600 */
 static unsigned int txh, txt, sendn;
 
 static void sendstr(const char *s)
@@ -830,6 +837,7 @@ static void session_start(void)
     }
     session = 1;
     stream = 0;
+    sink = 0;
     authed = 0;
     cid = pend_cid;
     pend_cid = 0;
@@ -863,6 +871,7 @@ static void session_end(void)
     if (stream >= 2)
         add("ATF3");                    /* a dropped session must not leave the modem with flow control off */
     stream = 0;
+    sink = 0;
     session = 0;
     hold_at = 0;
     pulled = 0;
@@ -971,6 +980,57 @@ static char sroot[] = "/";          /* (a name for the DOS stays in main RAM, no
 
 #pragma code-name (push, "OVERLAY1")
 #pragma rodata-name (push, "OVL1RO")        /* (its strings too: main RAM has no room) */
+
+/* Wi-Fi only: same packets and ACKs as PUT. ATF3 is queued before OK, so flow is back before the answer.
+   tick() has this bank in, which is when a packet and a command line both run. */
+static void sink_done(void)
+{
+#pragma bss-name (push, "OVL1BSS")
+    static char b[16];
+#pragma bss-name (pop)
+    unsigned long c = sinkcrc ^ 0xFFFFFFFFUL;
+    sink = 0;
+    if (stream >= 2) {
+        add("ATF3");
+        stream = 0;
+    }
+    if (c != fcrc) {
+        err("crc");
+        return;
+    }
+    strcpy(b, "OK ");
+    hex32(c, b + 3);
+    out(b);
+}
+
+static void c_sink(char *p)
+{
+    char *s = word(&p), *c = word(&p);
+    if (fh || vh || sink) {
+        err("busy");
+        return;
+    }
+    if (!*s || strlen(c) != 8) {
+        err("SINK");
+        return;
+    }
+    fwant = atol(s);
+    if (fwant > MAXFILE) {
+        err("size");
+        return;
+    }
+    fcrc = hexval(c);
+    fgot = 0;
+    chunk = 0;
+    sinkcrc = 0xFFFFFFFFUL;
+    sink = 1;
+    out("GO");
+    if (fwant)
+        stream = 1;                     /* same packet flow as PUT; the card is the only difference */
+    else
+        sink_done();
+}
+
 /* INSTALL: the path of a .cvt under VERANDA/ ("%20" is a space). inst: 1 while one is coming */
 static char idir[56], iname[34];
 
@@ -1281,7 +1341,7 @@ static void put_bytes(void)
     while (i < plen) {
         if (hang_after)
             return;
-        if (!fh || !fwant) {
+        if (!sink && (!fh || !fwant)) {
             proto_byte(stage[i++]);
             continue;
         }
@@ -1291,7 +1351,9 @@ static void put_bytes(void)
             n = (unsigned int)left;
         if (n > CHUNK - chunk)
             n = CHUNK - chunk;
-        if (hold_nb)
+        if (sink)
+            sinkcrc = crc32_add(sinkcrc, stage + i, n);
+        else if (hold_nb)
             hold_store(stage + i, n);
         else if (FWrite(fh, stage + i, n)) {
             write_fail();
@@ -1301,14 +1363,18 @@ static void put_bytes(void)
         fgot += n;
         chunk += n;
         if (fgot == fwant) {
-            if (hold_at)
-                hold_flush();
-            if (hang_after)
-                return;
-            put_end();
+            if (sink)
+                sink_done();
+            else {
+                if (hold_at)
+                    hold_flush();
+                if (hang_after)
+                    return;
+                put_end();
+            }
         } else if (chunk == CHUNK) {
             chunk = 0;
-            if (hold_nb && hold_at + CHUNK > (unsigned int)hold_nb * 8192u)
+            if (!sink && hold_nb && hold_at + CHUNK > (unsigned int)hold_nb * 8192u)
                 hold_flush();
             if (hang_after)
                 return;
@@ -1722,6 +1788,7 @@ static void proto_line(void)
         return;
     }
     if (!strcmp(w, "PUT")) c_put(p);
+    else if (!strcmp(w, "SINK")) c_sink(p);
     else if (!strcmp(w, "LIST")) c_list(p);
     else if (!strcmp(w, "FETCH")) c_fetch(p);
     else if (!strcmp(w, "DEL")) c_del(p, 0);
@@ -1762,7 +1829,7 @@ static void proto_line(void)
         utoa(nwait, b + 8, 10);
         out(b);
     } else
-        err("what? (AUTH PUT INSTALL RUN GET LIST FETCH DEL RMDIR STAT BYE)");
+        err("what? (AUTH PUT SINK INSTALL RUN GET LIST FETCH DEL RMDIR STAT BYE)");
 }
 
 static void proto_byte(unsigned char c)

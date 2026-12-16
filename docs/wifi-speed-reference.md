@@ -31,6 +31,7 @@ Time is from the PUT through the `OK` CRC line. That includes the card reading t
 | XON burst | Same pump. While a PUT is open, Dev asks for up to four packets at once (this one plus three XONs, about 1 KB), and only for bytes still inside the current 1,024-byte chunk. The card write still waits until nothing is in flight. Transmit buffer 620 bytes. Link ends at `$85D1`. Commit `55048bf`. Installed CRC-32 `25364de9`. | Yes. 16 Dec 2026, about 2:19 PM CT. 57600, then 115200. No step to 230400. |
 | Raw body | The modem was set to `ATF0` before it was told to listen. Transmit buffer 524 bytes. Link ends at `$85ED`. Commit `e346e0e`. Installed CRC-32 `36180159`. `ATF0` on this Zimodem is RTS/CTS. The listener was restored after this (`c0a4472`). | Installed about 2:27 PM CT. It did not stay up. No control-file time. |
 | Flow off | The listener stays `ATF3`. After a PUT's GO has been answered, Dev sends `AT&K0` (flow control off, packet flag left set) so packets follow with no XON, then `ATF3` again before the card read-back. Transmit buffer 420 bytes. Link ends at `$85D7`. Overlay 1 still ends at `$BFF6`. Installed CRC-32 `89295795`. | Yes. 16 Dec 2026, about 4:51 PM CT. 57600, then 115200. No step to 230400. |
+| No card (SINK) | `SINK <size> <crc32>`. Same 1,024-byte ACKs and the same `AT&K0` then `ATF3` as flow-off. The bytes are CRC'd in memory. No directory, no file, no read-back. The on-screen log is 3 lines so this code fits in the overlay bank. Transmit buffer 296 bytes. Link ends at `$85F1`. Overlay 1 ends at `$BFF4`. Installed 37,907 bytes, CRC-32 `a4c3dbbb`. | Yes. 16 Dec 2026, about 5:16 PM CT. 57600, then 115200. No step to 230400. |
 
 ## Results
 
@@ -49,6 +50,7 @@ Time is from the PUT through the `OK` CRC line. That includes the card reading t
 | Raw body | no time. The listener did not stay up | no time | not tried | not tried | not tried | One `VDEV1`, then port 6464 accepts and closes with no bytes |
 | XON burst, card restore | 31.21 s, 2,100 B/s, card CRC matched | 27.74 s, 2,362 B/s, card CRC matched. STAT stayed `baud=115200` | not tried | not tried | not tried | About 4:38 PM CT, after the cvt was copied onto the card. Fetch of all 65,536 bytes matched. Link left at 115200 |
 | Flow off | 30.43 s, 2,153 B/s, card CRC matched | 25.36 s, 2,584 B/s, card CRC matched. STAT stayed `baud=115200` | not tried | not tried | not tried | About 4:51 PM CT. Fetch of all 65,536 bytes matched (23.6 s). Link left at 115200. File is `/DEV/CONTROL/CTRL64K.BIN` |
+| No card (SINK) | 22.52 s, 2,910 B/s, memory CRC matched | 23.62 s, 2,775 B/s, memory CRC matched. STAT stayed `baud=115200` | not tried | not tried | not tried | About 5:16 PM CT. Nothing written, so no fetch. Link left at 115200 |
 
 57600 on the packet-write path is about a third of the 5,760 B/s the wire can carry. The bank-hold samples at 57600 (1,975 and 1,963 B/s) sit in that same band. 115200 still closed the link, this time at 3.81 s, and Dev stepped back to 57600, so the faster rungs were not tried. At about 2,000 B/s, 3.81 s is roughly the first 8 KB. A 32 KB hold would not have been written yet. An 8 KB hold (one bank) would be flushing right then.
 
@@ -127,18 +129,30 @@ Installed over Wi-Fi about 4:51 PM CT, then Dev opened again: `VERANDA/APPS/Inte
 
 These sit on the receive-pump samples (30.7 s and 25.5 s). 115200 is about 2 s faster than the XON-burst card restore (27.74 s). The 75 ms a packet is still there.
 
-## Where this stands (16 Dec 2026, end of day)
+## Card left out (16 Dec 2026)
 
-The Dev on the card is the flow-off build: `VERANDA/APPS/Internet/Veranda Dev.cvt`, 37,653 bytes, CRC-32 `89295795`. The link was left at 115200. Dev was answering. `/DEV/CONTROL/CTRL64K.BIN` is the control file, CRC-32 `0b073b6e`.
+`SINK` takes a size and a CRC-32, answers GO, and takes the same packets and 1,024-byte ACKs as PUT. After GO it still sends `AT&K0`, and `ATF3` is queued again before `OK`. The running CRC-32 is of the bytes as they arrived. Nothing is created on the card and nothing is read back. The laptop times `SINK` through `OK`. The control file's CRC-32 `0b073b6e` matched in memory at both rates.
 
-The best control-file times are 30.4 s at 57600 (2,153 B/s) and 25.4 s at 115200 (2,584 B/s). The wire itself is about 11.4 s at 57600 and about 5.7 s at 115200. The rest is about 75 ms on each of the 258 packets, and it is the same at both rates. Bank hold, one XON ahead, the UART interrupt, the receive pump, four XONs at once, and `AT&K0` all left that 75 ms in place. `AT&K0` delivers the packets with no XON, so the wait is one pass of the modem loop per packet: `sendNextPacket` sends one packet and returns.
+The code sits in overlay 1. The on-screen log is 3 lines so the overlay bank still ends at `$BFF4` (11 bytes under `$BFFF`). The transmit buffer is 296 bytes. Main RAM ends at `$85F1` (14 bytes under the stack at `$8600`).
 
-A rewrite of Dev against this same command mode would keep that ceiling. 230400 is the wrong next rung. The payload there is about 2.8 s of wire, so a clean run would only remove about 3 s, and that rung has already dropped the link twice (closed at 2.44 s on the UART-interrupt build; the receive-pump STEP never came back).
+Installed over Wi-Fi about 5:16 PM CT, then Dev opened again: `VERANDA/APPS/Internet/Veranda Dev.cvt`, 37,907 bytes, CRC-32 `a4c3dbbb`. STAT was `baud=57600`.
+
+57600 was 22.52 s, 2,910 B/s. One STEP then left the link at 115200. 115200 was 23.62 s, 2,775 B/s. 230400 was not tried. The link was left at 115200. PUT is unchanged, so a real file still writes the card.
+
+Set next to the flow-off times (30.43 s and 25.36 s), the card was about 8 s of the 57600 PUT and about 1.7 s of the 115200 PUT. With that work gone, 115200 was slower than 57600. The wire at 57600 is about 11 s, so about 11 s of the 22.52 s is the packet loop. The wire at 115200 is about 6 s, and the same loop still fills the other 18 s. Doubling the baud did not shorten the transfer once the card was out of it.
+
+## Where this stands (16 Dec 2026, evening)
+
+The Dev on the card is the SINK build: `VERANDA/APPS/Internet/Veranda Dev.cvt`, 37,907 bytes, CRC-32 `a4c3dbbb`. The link was left at 115200. Dev was answering. The on-screen log shows 3 lines. PUT still writes the card. `/DEV/CONTROL/CTRL64K.BIN` is the control file from the earlier flow-off run, CRC-32 `0b073b6e`.
+
+The best full PUT times are still 30.43 s at 57600 and 25.36 s at 115200. A SINK of the same bytes, same ACKs, same `AT&K0`, was 22.52 s and 23.62 s. The card is the smaller slice. The packet loop is the Wi-Fi ceiling, and it is already about 22 s with no card write and no read-back.
+
+A rewrite of Dev against this same command mode would keep that ceiling. 230400 is the wrong next rung. The payload there is about 2.8 s of wire, and that rung has already dropped the link twice (closed at 2.44 s on the UART-interrupt build; the receive-pump STEP never came back).
 
 What can still move the time:
 
-1. Transparent stream for the body only. After GO has been answered, `ATO` (or `ATD` with no number) switches the open connection out of packet mode. Dev counts raw bytes and escapes back to command mode once, at the end. The laptop has to send the body without an ACK every 1,024 bytes, because each `+++` spends the modem's guard pause. The hold is 32 KB, so a 64 KB file flushes the card once in the middle. If that write falls behind the UART, bytes drop. The control file contains `+` (byte `0x2B`); a continuous stream does not meet the guard silence around `+++`, which is what keeps those bytes from escaping the modem. The listener stays `ATF3`. `ATF0` stays unused: on this firmware it is RTS/CTS, and sending it before `ATA` is what took the listener down.
-2. If that stream is still about 20 s, the time is the card write. A tighter copy loop is the thing to look at then.
+1. Transparent stream for the body only. After GO has been answered, `ATO` (or `ATD` with no number) switches the open connection out of packet mode. Dev counts raw bytes and escapes back to command mode once, at the end. The laptop has to send the body without an ACK every 1,024 bytes, because each `+++` spends the modem's guard pause. The hold is 32 KB, so a 64 KB file flushes the card once in the middle. If that write falls behind the UART, bytes drop. The control file contains `+` (byte `0x2B`); a continuous stream does not meet the guard silence around `+++`, which is what keeps those bytes from escaping the modem. The listener stays `ATF3`. `ATF0` stays unused: on this firmware it is RTS/CTS, and sending it before `ATA` is what took the listener down. This is the try that can move the 22 s. SINK already shows that 22 s is still there with the card gone.
+2. A tighter card copy. That is the 8 s at 57600 and the 1.7 s at 115200 that SINK removed from the flow-off PUTs. It does not get 115200 near the 6 s of wire.
 3. A Zimodem change that sends more than one packet per loop pass, or drains the socket in one pass. `ATS40` is already 254, and 255 is the firmware's ceiling, so fewer packets is a firmware change too.
 
 Copies kept on this PC: the raw-body cvt at `C:\Users\rober\AppData\Local\Temp\Veranda-Dev-raw-36180159.cvt` (37,653 bytes, CRC-32 `36180159`), and the XON-burst cvt at `C:\Users\rober\AppData\Local\Temp\Veranda-Dev-burst-3b349e2c.cvt` (37,399 bytes, CRC-32 `3b349e2c`).

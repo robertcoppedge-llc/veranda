@@ -242,5 +242,11 @@ Installed 16 Dec 2026 about 4:51 PM CT, 37,653 bytes, CRC-32 `89295795`. 57600 w
 
 The 75 ms a packet is one pass of Zimodem's loop. `sendNextPacket` sends one packet and returns, and `AT&K0` already left the packet flag set so no XON is required. A rewrite of Dev that stays in this command mode keeps that ceiling. 230400 only removes about 3 s of wire time, and it has dropped the link twice.
 
-The next try is a transparent stream for the body: after GO, `ATO` (or `ATD` with no number) on the open connection, count raw bytes, escape back once at the end. The laptop sends the body with no ACK every 1,024 bytes, because each `+++` spends the guard pause. The 32 KB hold flushes once during a 64 KB file, and that write can drop UART bytes. If the stream is still about 20 s, the time is the card. The other way through the 75 ms is a Zimodem change that sends more than one packet per loop. `ATS40` is already 254. The sheet is [wifi-speed-reference.md](wifi-speed-reference.md).
+## 16. The card left out of the time (2026-12-16)
+
+`SINK <size> <crc32>` is a PUT with no directory, no file, and no read-back. The same 1,024-byte ACKs run, and `AT&K0` still follows GO, with `ATF3` queued again before `OK`. The CRC-32 is of the bytes as they arrived. The command's code is in overlay 1. The on-screen log is 3 lines so that bank ends at `$BFF4`. The transmit buffer is 296 bytes and main RAM ends at `$85F1`.
+
+Installed 16 Dec 2026 about 5:16 PM CT, 37,907 bytes, CRC-32 `a4c3dbbb`. 57600 was 22.52 s, 2,910 B/s. 115200 was 23.62 s, 2,775 B/s. Both matched CRC-32 `0b073b6e` in memory. Nothing was written, so there was no fetch. 230400 was not tried. The link was left at 115200.
+
+Next to the flow-off PUTs (30.43 s and 25.36 s), the card was about 8 s at 57600 and about 1.7 s at 115200. With the card gone, 115200 was slower than 57600. The packet loop is already about 22 s. A tighter card copy is the smaller slice. A transparent stream (`ATO` or `ATD` with no number after GO, one escape at the end, no ACK every 1,024 bytes) is what can move the 22 s. A Zimodem change that sends more than one packet per loop is the other route. `ATS40` is already 254. The sheet is [wifi-speed-reference.md](wifi-speed-reference.md).
 

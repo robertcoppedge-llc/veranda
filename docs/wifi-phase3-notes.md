@@ -220,5 +220,7 @@ The bank hold left 57600 at about 1,970 B/s. Dev asks for one modem packet and w
 
 ## 11. Stay on the UART during a PUT (2026-12-16)
 
-The one-XON-ahead send and the UART interrupt left 57600 at 30.86 s and 115200 at 25.8 s. A 254-byte packet at 115200 is about 22 ms on the wire, and the main loop was not back at the ring until the packet was already there, so the next XON did not overlap the payload. While a PUT is open, `tick_main` now keeps reading for up to half a second before it returns to the kernel. The rate line is not drawn during that. The hold still flushes with no packet in flight, and the read-back starts only after `fh` is cleared. The transmit buffer is 940 bytes so the link ends at `$85E6`. The numbers go in [wifi-speed-reference.md](wifi-speed-reference.md).
+The one-XON-ahead send and the UART interrupt left 57600 at 30.86 s and 115200 at 25.8 s. A 254-byte packet at 115200 is about 22 ms on the wire, and the main loop was not back at the ring until the packet was already there, so the next XON did not overlap the payload. While a PUT is open, `tick_main` keeps reading for up to half a second before it returns to the kernel. The rate line is not drawn during that. The hold still flushes with no packet in flight, and the read-back starts only after `fh` is cleared. The transmit buffer is 940 bytes so the link ends at `$85E6`.
+
+Installed 16 Dec 2026 about 1:35 PM CT, 37,145 bytes, CRC-32 `f4f0da42`. 57600 was 30.7 s, 2,133 B/s. 115200 was 25.5 s, 2,573 B/s. Both matched the card CRC, and both sit on the previous samples. The STEP toward 230400 did not come back: port 6464 accepts and closes with no bytes. The numbers are in [wifi-speed-reference.md](wifi-speed-reference.md).
 

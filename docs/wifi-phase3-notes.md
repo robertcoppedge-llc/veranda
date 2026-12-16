@@ -224,3 +224,7 @@ The one-XON-ahead send and the UART interrupt left 57600 at 30.86 s and 115200 a
 
 Installed 16 Dec 2026 about 1:35 PM CT, 37,145 bytes, CRC-32 `f4f0da42`. 57600 was 30.7 s, 2,133 B/s. 115200 was 25.5 s, 2,573 B/s. Both matched the card CRC, and both sit on the previous samples. The STEP toward 230400 did not come back: port 6464 accepts and closes with no bytes. The numbers are in [wifi-speed-reference.md](wifi-speed-reference.md).
 
+## 12. What is left to try (2026-12-16)
+
+258 packets, and about 75 ms of them is not wire time at either rate. Polling tighter did not remove it, and `ATS40=254` is already the packet these transfers use. The next change sends 4 XONs while the hold can take that burst, and still flushes the card with nothing in flight. A 57600 run, then 115200. No STEP to 230400. If the time stays near 25 s, the modem is not pipelining and the following try is a raw stream for the file body. The X16 has to be reset before that run: port 6464 accepts and closes with no bytes.
+

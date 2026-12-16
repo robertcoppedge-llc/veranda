@@ -4,7 +4,7 @@ These are notes that were addressed (done, fixed, or dropped) and moved out of [
 
 ## Caching a PUT while the SD card is written (Kevin, 2026-12-15)
 
-Addressed 2026-12-16. Robert asked for the cache half after the 115200 control file died in the UART FIFO. The shared card interrupt in the same note is still open.
+Addressed 2026-12-16 in PR #11 (https://github.com/robertcoppedge-llc/veranda/pull/11). Robert asked for the cache half after the 115200 control file died in the UART FIFO. The shared card interrupt in the same note is still open.
 
 Kevin said writing the SD card could be more clever about caching in memory. He did not describe the cache. Veranda Dev now keeps a PUT in RAM banks (4, or 2, or 1) and writes them only when the next 1024-byte chunk would not fit, or the file ends, and only then sends ACK. The laptop is waiting, so an SD write that holds interrupts off is not dropping bytes that are still arriving. The card read-back CRC-32 stays. 115200 polls on the same 15-step grid as 230400. See docs/wifi-phase3-notes.md, section 8.
 

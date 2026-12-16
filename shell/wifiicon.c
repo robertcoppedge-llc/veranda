@@ -159,6 +159,8 @@ static unsigned char settle(unsigned int n, char *ssid)
     return st;
 }
 
+/* 1 joined, 0 not, 2 no answer. One answer, waited out: the pointer is on the
+   icon. The boot path does not use this. The main loop is already running. */
 static unsigned char ask(char *ssid)
 {
     return settle(wifi_rx(raw), ssid);
@@ -296,7 +298,12 @@ void wifi_boot(void)
     char ssid[33];
     prg_cold_back();                    /* a PRG's return AUTOBOOT, put back */
     cstack_note();
-    report(ask(ssid), ssid);
+    /* the desktop is already drawn. Waiting here never returned to the
+       main loop, so the pointer stayed the hourglass and clicks did not run. */
+    if (wifi_begin(raw))
+        report(settle(0xFF00, ssid), ssid);
+    else
+        asking = 1;                     /* the idle loop reads the answer */
     lastTick = wifi_tick();
     /* the icon smoke's DUMP.TST: leave, so x16emu writes dump.bin
        (the two reads are the emulator's signature; hardware has neither) */

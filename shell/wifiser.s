@@ -132,6 +132,7 @@ _wifi_rx:
 	ldx #$FF
 	rts
 @w:	jsr _wifi_pump
+	cmp #0                  ; the return does ldx #0, and that sets Z
 	beq @w
 	jmp _wifi_got
 

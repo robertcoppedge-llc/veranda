@@ -56,8 +56,12 @@
    bytes at most (Veranda's shell's limit beside the kept Veranda).
 
    The modem: Zimodem's command mode as Veranda Term's tcp.c drives it on
-   the real card (ATE0V1X1Q0&M&D, ATS40=254S45=0, ATF3: a packet
-   "[ id size crc8 ]" for each XON, ATT<n> to send; MIT, Copyright (c)
+   the real card (ATE0V1X1Q0&M&D, ATS40=254S45=0, ATF3: one XON, one
+   packet "[ id size crc8 ]", ATT<n> to send). After a PUT's GO has been
+   answered, AT&K0 turns flow control off. On the X16 build that leaves
+   the packet flag set, so the body follows packet after packet with no
+   XON. ATF3 is sent again before the card is read back. ATF0 is RTS/CTS
+   on this firmware and is not sent. MIT, Copyright (c)
    2026 Marcin Spoczynski, rewritten here for one incoming connection).
    Running the program: Veranda's shell's way (shell/prg.c: ToBASIC with
    TOBASIC_KEEP and BASIC's EXEC from bank RB at $BF00, same licence and
@@ -365,11 +369,13 @@ static unsigned int cid, pend_cid;      /* the session's channel; the one being 
 static char peer[16];
 static unsigned char inst;
 static unsigned char session, authed, hang_after, run_after, result_sent, relaunch, pulled; /* pulled: XONs sent, header not in yet */
+static unsigned char stream;            /* 0 off; 1 GO answered, send AT&K0; 2 that command is out; 3 packets, no XON */
 static unsigned int wait_id[2];        /* connections the modem is holding until this session ends */
 static unsigned char nwait;
 static unsigned long shot_left;         /* bytes of VRAM still to send (0: none) */
+static unsigned char fh;                /* the file being received */
 static unsigned char vh, gh, lst;       /* the file read back from the card (verifying); FETCH: the file being read; LIST: a listing is open */
-static unsigned char txbuf[620];           /* a shot stops before a 256-byte read would pass the end */
+static unsigned char txbuf[420];           /* a shot's 256-byte read still fits; the stream switch stays under the stack at $8600 */
 static unsigned int txh, txt, sendn;
 
 static void sendstr(const char *s)
@@ -415,6 +421,12 @@ static void cmd_done(unsigned char ok)
     if (c[2] == 'C' && c[3] == '0' && !c[4]) {       /* ATC0 answered: the peer is known */
         if (ok)
             session_start();
+    }
+    if (c[2] == '&' && c[3] == 'K') {
+        if (ok && stream == 2)
+            stream = 3;                 /* packets now follow with no XON */
+        else if (stream == 2)
+            stream = 0;                 /* AT&K0 failed: ATF3 is still on, so an XON still pulls one packet */
     }
     if (c[2] == 'H' && run_after && qi == qn) {
         qn = qi = 0;
@@ -627,6 +639,17 @@ static void step(void)
         session_end();
         return;
     }
+    if (stream == 1 && op == OP_NONE && txt == txh && qi == qn) {
+        add("AT&K0");                   /* flow off; the X16 build leaves the packet flag set, so packets follow */
+        stream = 2;
+    }
+    if (stream == 3 && !fh && vh && op == OP_NONE && txt == txh && qi == qn) {
+        add("ATF3");                    /* one XON, one packet, before the card read-back */
+        stream = 0;
+        return;
+    }
+    if (stream)
+        return;                         /* no XON until ATF3 is back */
     if (pulled)
         return;                         /* a burst of XONs is already waiting on headers */
     if (session || ser_frames - t0 > 30) {      /* (listening: an XON now and then lets the modem speak) */
@@ -639,7 +662,6 @@ static void step(void)
 /*---------------------------------------------------------------- the protocol */
 static char pl[100];
 static unsigned char pll, ptrunc;
-static unsigned char fh;                /* the file being received */
 static unsigned long fsize, fgot, fcrc, fwant;
 static unsigned int chunk;
 static unsigned char hold_bank, hold_nb; /* consecutive RAM banks for one PUT; 0: write each packet */
@@ -652,6 +674,8 @@ static void pull_ahead(void)
 {
     unsigned int cap, at, spare;
     unsigned long left;
+    if (stream)
+        return;                         /* AT&K0: an XON would be typed into the modem's command line */
     if (!session || !fh || !fwant || !hold_nb || hang_after || vh || gh || lst || shot_left)
         return;
     if (qi != qn || txt != txh)
@@ -805,6 +829,7 @@ static void session_start(void)
         blanked = 1;
     }
     session = 1;
+    stream = 0;
     authed = 0;
     cid = pend_cid;
     pend_cid = 0;
@@ -835,6 +860,9 @@ static void session_end(void)
             ;
         lst = 0;
     }
+    if (stream >= 2)
+        add("ATF3");                    /* a dropped session must not leave the modem with flow control off */
+    stream = 0;
     session = 0;
     hold_at = 0;
     pulled = 0;
@@ -933,7 +961,9 @@ static void c_put(char *p)
     strncat(m, b, 40);
     event(m);
     out("GO");
-    if (!fwant)
+    if (fwant)
+        stream = 1;                     /* AT&K0 once this GO has been answered; then packets, with no XON */
+    else
         proto_byte(0);                  /* (an empty file: done at once) */
 }
 

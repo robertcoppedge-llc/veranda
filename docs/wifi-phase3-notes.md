@@ -232,3 +232,9 @@ Installed 16 Dec 2026 about 1:35 PM CT, 37,145 bytes, CRC-32 `f4f0da42`. 57600 w
 
 `ATF3` made every 254 bytes its own packet and its own XON, and that 75 ms stayed when several XONs were queued. A build set the listener to `ATF0` before `ATA`. Installed 16 Dec 2026 about 2:27 PM CT, 37,653 bytes, CRC-32 `36180159`. It greeted once and then port 6464 accepted and closed with no bytes. No control-file time. `ATF0` has to wait until the listen is up. This tree is the XON-burst Dev again so the next install answers. The note is in [wifi-speed-reference.md](wifi-speed-reference.md).
 
+## 14. Packets with flow control off (2026-12-16)
+
+Zimodem's `ATF0` is RTS/CTS, not a raw socket stream. `ATF3` stays the listener. After a PUT's GO has been answered, Dev sends `AT&K0`. On the X16 build of Zimodem that turns flow control off and leaves the packet flag set, so `sendNextPacket` keeps going without another XON. `ATF3` is sent again before the card read-back, and again if the session drops. An XON is not sent while flow control is off, because the modem would take it as a command character. The transmit buffer is 420 bytes so the link ends at `$85D7`. Overlay 1 is unchanged and still ends at `$BFF6`.
+
+Installed 16 Dec 2026 about 4:51 PM CT, 37,653 bytes, CRC-32 `89295795`. 57600 was 30.43 s, 2,153 B/s. 115200 was 25.36 s, 2,584 B/s. Both matched the card CRC, and a fetch of all 65,536 bytes matched. 230400 was not tried. The link was left at 115200. These sit on the receive-pump samples (30.7 s and 25.5 s). Turning flow control off for the body did not remove the 75 ms. The numbers are in [wifi-speed-reference.md](wifi-speed-reference.md).
+

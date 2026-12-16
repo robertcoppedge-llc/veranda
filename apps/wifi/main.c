@@ -291,6 +291,24 @@ static void add(const char *s)
 
 static void job_done(unsigned char ok);
 
+/* baud/100 from "ATB115200". The last two zeros are the command's suffix.
+   921600 does not fit in an int, so those two digits are left off. */
+static unsigned int atb_b100(const char *c)
+{
+    const char *p = c + 3, *e = p;
+    unsigned int v = 0;
+    while (*e >= '0' && *e <= '9')
+        ++e;
+    if ((unsigned int)(e - p) < 3)
+        return 576;
+    e -= 2;
+    while (p < e) {
+        v = (unsigned int)(v * 10 + (unsigned char)(*p - '0'));
+        ++p;
+    }
+    return v ? v : 576;
+}
+
 static void next_cmd(void)
 {
     const char *c;
@@ -309,9 +327,11 @@ static void next_cmd(void)
     sendstr(c);
     ser_byte(13);
     if (c[2] == 'B') {                  /* a new rate: the UART follows once the command has left */
+        unsigned int b100 = atb_b100(c);
         while (!ser_sent())
             ;
-        ser_setdiv(ser_div(SER_X14, c[3] == '1' ? 1152 : 576));
+        ser_fast = b100 >= 9216 ? 4 : b100 >= 4608 ? 3 : b100 >= 2304 ? 2 : 1;
+        ser_setdiv(ser_div(SER_X14, b100));
         mst = M_BAUD;
         tmax = 60;
         return;
@@ -574,10 +594,10 @@ static void do_save(void)
 {
     if (!ready())
         return;
-    add("ATB115200");
+    add("ATB115200");               /* save at 115200, then come back to 57600 */
     add("AT");
     add("AT&W");
-    add("ATB57600");
+    add("ATB57600");                /* back to 57600. Opening this app also ser_syncs to 57600, so a rate set in Dev does not stick. */
     add("AT");
     say("Saving in the modem...");
     start_job(J_SAVE);
@@ -705,7 +725,7 @@ static void modem_start(void)
     ser_rxbank = bank;
     intFirstVector = VR_FN(SerIrq);
     asideVector = VR_FN(ser_aside);
-    ser_fast = 1;                       /* 16 polls a frame, as vrnet: a scan's burst at 57600 (or 115200 while saving) */
+    ser_fast = 1;                       /* step 30: 57600, and 115200 while a save is in flight */
     if (ser_open(uart, ser_div(SER_X14, 1152), 0)) {
         uart = 0;
         return;

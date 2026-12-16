@@ -1,9 +1,11 @@
 ; Veranda bank P: where the menu bar's Wi-Fi icon sits.
 ;
-; Bank T's LookClock calls here (x = 0) with kTmp holding cLeft, cTop, cX
-; and sX. The icon is one card left of the speaker. The shell asks with
-; x = 5 (SysPrefs SP_WIFI, byte 0 = 1) and reads that place back from
-; bytes 1 and 2. The picture is the shell's: this bank has no room for it.
+; Bank T's LookClock calls here (x = 0) with kTmp holding cLeft, cTop,
+; cX and sX. The icon is 16 pixels left of the speaker. Bank P has no
+; room to move it; the shell hides it when that x is on a menu title,
+; and does not redraw it over an open menu. The shell asks with x = 5
+; (SysPrefs SP_WIFI, byte 0 = 1) and reads the place from bytes 1 and 2.
+; The picture is the shell's: this bank has no room for it.
 
 .include "kernel.inc"
 

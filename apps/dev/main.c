@@ -169,6 +169,10 @@ static char ip[16], msg[80];
 #define NLOG 9
 #pragma bss-name (push, "OVL1BSS")
 static char logl[NLOG][64];     /* the window's log: the overlay stays mapped (LoadOverlay), and main RAM is full */
+static char link_l[56];        /* "921600 baud, in N B/s  overruns N" */
+static unsigned long link_bps, link_bytes;
+static unsigned int link_b100, link_t0, link_oe;
+static unsigned char link_arm;
 #pragma bss-name (pop)
 static unsigned char nlog;
 enum { E_NONE, E_LAPTOP };
@@ -179,6 +183,20 @@ static unsigned char elen;
 static void text(const char *s, unsigned int x, unsigned int y)
 {
     WPutString((void *)s, x, y);
+}
+
+/* menu and the first draw run with the kernel's bank in. The link line
+   and the speed change live in overlay 1. */
+static void link_line(void);
+static void link_init(void);
+static void link_note(void);
+static void speed_step(void);
+static void call_ovl(void (*fn)(void))
+{
+    unsigned char b = RAMBANK;
+    RAMBANK = obank;
+    fn();
+    RAMBANK = b;
 }
 
 static void clear(unsigned int y0, unsigned int y1)
@@ -193,21 +211,21 @@ static void draw_head(void)
     UseFont(FONT_UI);
     clear(top + 4, top + 74);
     currentMode = SET_BOLD;
+    call_ovl(link_line);                /* the rate, and the bytes that arrived */
+    currentMode = 0;
     strcpy(l, "Listening on ");
     strcat(l, ip[0] ? ip : "(address not known yet)");
     strcat(l, " port ");
     utoa(port, l + strlen(l), 10);
-    text(l, left + 12, top + 16);
-    currentMode = 0;
+    text(l, left + 12, top + 32);
     strcpy(l, "Laptop: ");
     strcat(l, laptop[0] ? laptop : "any home address, the first to give the token is paired");
-    text(l, left + 12, top + 32);
+    text(l, left + 12, top + 46);
     strcpy(l, "Token: ");
     strcat(l, token);
     strcat(l, "      Push only. Polling the laptop: ");
     strcat(l, poll ? "on (not built yet)" : "off");
-    text(l, left + 12, top + 46);
-    text("Builds go to /DEV/<project>/ (folders kept). A PRG must load at $0801, 38,657 bytes at most.", left + 12, top + 60);
+    text(l, left + 12, top + 60);
     UseSystemFont();
 }
 
@@ -236,7 +254,7 @@ static void draw_msg(void)
         text("Return keeps it, Esc cancels", left + 12, bottom - 16);
     } else {
         text(msg, left + 12, bottom - 30);
-        text("L laptop's address   T new token   P polling on/off   Q quit", left + 12, bottom - 16);
+        text("L address   T token   P poll   B speed   Q quit", left + 12, bottom - 16);
     }
     UseSystemFont();
 }
@@ -1631,6 +1649,7 @@ static void tick_main(void)
         nlen = 0;
     }
     while ((n = ser_get(rx, sizeof rx)) != 0) {
+        link_bytes += n;                /* overlay BSS: tick() has that bank in */
         for (i = 0; i < n; ++i) {
             if (pst) {
                 if (lastcr) {               /* "[ id n crc ]" CR LF: the packet's bytes start after the LF */
@@ -1664,6 +1683,7 @@ static void tick_main(void)
         if (mst == M_SYNC)
             break;
     }
+    link_note();
     if (mst == M_SYNC) {
         c = ser_sync_tick(sreply);
         sreply = 0;
@@ -1806,18 +1826,216 @@ static void do_run(void)
     ToBASIC(ex2);
 }
 
+/*---------------------------------------------------------------- the link (overlay 1: main RAM is full) */
+#pragma code-name (push, "OVERLAY1")
+#pragma rodata-name (push, "OVL1RO")
+
+/* named consts: a string literal in here still lands in main RODATA */
+static const char k_not[] = "The modem is not up yet.";
+static const char k_wait[] = "Wait until the push finishes, then change the speed.";
+static const char k_leave[] = "The speed command did not leave the card. Still at the old rate.";
+static const char k_new[] = "The modem answered at the new rate.";
+static const char k_back[] = "That rate did not answer. Back at the previous one.";
+static const char k_up[] = "The modem is up at the new rate.";
+static const char k_down[] = "The modem did not answer. The card is back at the previous rate.";
+static const char k_baud[] = " baud, in ";
+static const char k_bps[] = " B/s";
+static const char k_oe[] = "  overruns ";
+
+static unsigned char pace_of(unsigned int b100)
+{
+    if (b100 >= 9216) return 4;         /* 921600: step 4 */
+    if (b100 >= 4608) return 3;         /* 460800: step 8 */
+    if (b100 >= 2304) return 2;         /* 230400: step 15 */
+    return 1;                           /* 57600 and 115200: step 30 */
+}
+
+static void apply_rate(unsigned int b100)
+{
+    ser_fast = pace_of(b100);
+    ser_setdiv(ser_div(SER_X14, b100));
+}
+
+static void link_init(void)
+{
+    link_b100 = 576;                    /* 57600 until a faster rate answers */
+    link_bps = 0;
+    link_bytes = 0;
+    link_oe = 0;
+    link_arm = 0;
+}
+
+static void link_line(void)
+{
+    unsigned long baud;
+    if (!link_b100)
+        link_b100 = 576;
+    baud = (unsigned long)link_b100 * 100UL;
+    ultoa(baud, link_l, 10);
+    strcat(link_l, k_baud);
+    ultoa(link_bps, link_l + strlen(link_l), 10);
+    strcat(link_l, k_bps);
+    if (link_oe) {
+        strcat(link_l, k_oe);
+        utoa(link_oe, link_l + strlen(link_l), 10);
+    }
+    text(link_l, left + 12, top + 16);
+}
+
+static void link_note(void)
+{
+    unsigned int dt;
+    if (!link_arm) {
+        link_arm = 1;
+        link_t0 = ser_frames;
+        link_bytes = 0;
+        return;
+    }
+    dt = ser_frames - link_t0;
+    if (dt < 60)
+        return;
+    link_bps = link_bytes * 60UL / dt;
+    link_bytes = 0;
+    link_t0 = ser_frames;
+    link_oe = ser_oe;
+    currentMode = SET_BOLD;
+    SetPattern(0);
+    WRectangle(left + 1, top + 4, right - 1, top + 20);
+    link_line();
+    currentMode = 0;
+}
+
+static void rx_drop(void)
+{
+    unsigned char b[16];
+    while (ser_get(b, sizeof b))
+        ;
+}
+
+static void send_atb(unsigned int b100)
+{
+    unsigned int v = b100;
+    unsigned char d[5], n = 0;
+    ser_byte('A');
+    ser_byte('T');
+    ser_byte('B');
+    do {
+        d[n++] = (unsigned char)('0' + v % 10);
+        v /= 10;
+    } while (v && n < 5);
+    while (n)
+        ser_byte(d[--n]);
+    ser_byte('0');                      /* ATB wants the full baud: two more zeros */
+    ser_byte('0');
+    ser_byte(13);
+}
+
+static unsigned char wait_sent(void)
+{
+    unsigned int t = ser_frames;
+    while (!ser_sent()) {
+        if ((unsigned int)(ser_frames - t) > 40)
+            return 0;
+    }
+    return 1;
+}
+
+static unsigned char wait_ok(unsigned char frames)
+{
+    unsigned int t = ser_frames, n, i;
+    unsigned char b[16], prev = 0;
+    while ((unsigned int)(ser_frames - t) <= frames) {
+        n = ser_get(b, sizeof b);
+        for (i = 0; i < n; ++i) {
+            if (prev == 'O' && (b[i] == 'K' || b[i] == 'k'))
+                return 1;
+            prev = b[i];
+        }
+    }
+    return 0;
+}
+
+/* AT at this rate. 1 if the modem says OK. */
+static unsigned char probe_at(unsigned int b100)
+{
+    apply_rate(b100);
+    rx_drop();
+    ser_byte('A');
+    ser_byte('T');
+    ser_byte(13);
+    if (!wait_sent())
+        return 0;
+    return wait_ok(45);
+}
+
+static void speed_kept(unsigned int b100, const char *s)
+{
+    link_b100 = b100;
+    link_bytes = 0;
+    link_bps = 0;
+    link_arm = 0;
+    say(s);
+    draw_head();
+}
+
+/* the next crystal rate. A rate that does not answer is not left on the card. */
+static void speed_step(void)
+{
+    static const unsigned int lad[] = { 576, 1152, 2304, 4608, 9216 };
+    unsigned char i, ni = 0;
+    unsigned int cur, nxt;
+    if (!uart || mst != M_RUN) {
+        say(k_not);
+        return;
+    }
+    if (session || op != OP_NONE) {
+        say(k_wait);
+        return;
+    }
+    cur = link_b100 ? link_b100 : 576;
+    for (i = 0; i < 5; ++i)
+        if (lad[i] == cur)
+            ni = (unsigned char)((i + 1) % 5);
+    nxt = lad[ni];
+    rx_drop();
+    send_atb(nxt);
+    if (!wait_sent()) {
+        say(k_leave);
+        return;
+    }
+    apply_rate(nxt);
+    if (wait_ok(45)) {
+        speed_kept(nxt, k_new);
+        return;
+    }
+    if (probe_at(cur)) {
+        speed_kept(cur, k_back);
+        return;
+    }
+    if (probe_at(nxt)) {
+        speed_kept(nxt, k_up);
+        return;
+    }
+    apply_rate(cur);
+    speed_kept(cur, k_down);
+}
+
+#pragma rodata-name (pop)
+#pragma code-name (pop)
+
 /*---------------------------------------------------------------- menus, keys */
-static void m_about(void), m_quit(void), m_laptop(void), m_token(void), m_poll(void);
+static void m_about(void), m_quit(void), m_laptop(void), m_token(void), m_poll(void), m_speed(void);
 struct item  { const char *text; unsigned char kind; void *p; };
 struct menu2 { unsigned char top, bottom; unsigned int left, right; unsigned char flags; struct item i[2]; };
-struct menu3 { unsigned char top, bottom; unsigned int left, right; unsigned char flags; struct item i[3]; };
+struct menu4 { unsigned char top, bottom; unsigned int left, right; unsigned char flags; struct item i[4]; };
 static struct menu2 app_menu = { 14, 14 + 2 * 14, 0, 170, VERTICAL | 2, {
     { "About " APP_NAME "...", MENU_ACTION, m_about },
     { "\x1f" "Quit\tCtrl Q", MENU_ACTION, m_quit } } };
-static struct menu3 set_menu = { 14, 14 + 3 * 14, 0, 190, VERTICAL | 3, {
+static struct menu4 set_menu = { 14, 14 + 4 * 14, 0, 210, VERTICAL | 4, {
     { "Laptop's address...\tL", MENU_ACTION, m_laptop },
     { "New token\tT", MENU_ACTION, m_token },
-    { "Polling (off by default)\tP", MENU_ACTION, m_poll } } };
+    { "Polling (off by default)\tP", MENU_ACTION, m_poll },
+    { "Connection speed\tB", MENU_ACTION, m_speed } } };
 static const char *const bar_names[2] = { APP_NAME, "Settings" };
 static struct menu2 bar = { 0, 14, 0, 0, HORIZONTAL | UN_CONSTRAINED | 2, {
     { APP_NAME, SUB_MENU, &app_menu },
@@ -1858,6 +2076,11 @@ static void m_poll(void)
     draw_head();
     say(poll ? "Polling is kept on, but not built yet: the X16 still only listens." : "Polling off: push only.");
 }
+static void m_speed(void)
+{
+    GotoFirstMenu();
+    call_ovl(speed_step);               /* the kernel's bank is in; the change is in the overlay */
+}
 
 static void press(void)
 {
@@ -1897,6 +2120,7 @@ static void key(void)
     case 'l': case 'L': m_laptop(); break;
     case 't': case 'T': m_token(); break;
     case 'p': case 'P': m_poll(); break;
+    case 'b': case 'B': m_speed(); break;
     case 'q': case 'Q': m_quit(); break;
     case 'd': case 'D':
         if (session) {
@@ -1929,6 +2153,7 @@ int main(void)
     bottom = vr_win_bottom(&win);
     crc_init();
     cfg_load();
+    call_ovl(link_init);
     strcpy(msg, "Looking for the Wi-Fi card...");
     modem_start();
     if (!uart)

@@ -1,13 +1,14 @@
 /* Veranda shell: the menu bar's Wi-Fi icon.
-   The kernel records where it sits (one card left of the speaker). This
-   draws it, and asks the modem (ATI) when the desktop starts, when the
-   pointer comes onto it, when it is clicked, and again while the desktop
-   is up so a join or a drop (at start, or from something else later)
-   changes the picture. That later check is about once a second and a half,
-   and only while the desktop has the machine, so a program that has the
-   modem open is left alone. The name is a small label under the icon.
-   ICON.TST in the system data folder is the smoke test: the pointer
-   goes onto the icon, then the button. */
+   The kernel records where it sits (16 pixels left of the speaker, and
+   not on a menu title). This draws it, and asks the modem (ATI) when
+   the desktop starts, when the pointer comes onto it, and again while
+   the desktop is up so a join or a drop changes the picture. That later
+   check is about once a second and a half. It does not wait on the UART:
+   one slice each time the desktop is idle, so the busy pointer stays the
+   arrow and a click still lands. Only while the desktop has the machine,
+   so a program that has the modem open is left alone. The name is a small
+   label under the icon. ICON.TST in the system data folder is the smoke
+   test: the pointer goes onto the icon, then the button. */
 #include <veranda.h>
 #include <string.h>
 #include <stdlib.h>
@@ -25,12 +26,15 @@ extern unsigned int wifiX;
 extern unsigned char wifiBtn;
 void wifi_src(void);
 unsigned int __fastcall__ wifi_rx(unsigned char *buf);
+unsigned char __fastcall__ wifi_begin(unsigned char *buf);
+unsigned char wifi_pump(void);
+unsigned int wifi_got(void);
 unsigned char wifi_tick(void);
 unsigned char shell_startapp(const char *dir);
 
 static void tip_hide(void);
 static void tip_show(unsigned int ix, const char *s);
-static unsigned char hot, tipOn, drove, link, held, up, lastTick;
+static unsigned char hot, tipOn, drove, link, held, up, lastTick, asking;
 static unsigned int tipL, tipT, tipR, tipB, atx;
 static unsigned char raw[192];
 
@@ -71,6 +75,12 @@ static void paint(unsigned char st, unsigned int x)
 {
     unsigned char i;
     const unsigned char *p;
+    /* an open menu (File and the rest) stays visible: drawing here put the
+       icon on top of it */
+    if (menuNumber) {
+        up = st;
+        return;
+    }
     if (!x || x >= screenWidth)
         return;
     dispBufferOn = (unsigned char)(ST_WR_FORE | ST_WR_BACK);
@@ -158,9 +168,15 @@ static unsigned char ask(char *ssid)
 static unsigned int place(void)
 {
     unsigned char b[40];
+    unsigned int x;
     b[0] = 1;
     SysPrefs(SP_WIFI, b);
-    return b[1] | (unsigned int)b[2] << 8;
+    x = b[1] | (unsigned int)b[2] << 8;
+    /* the titles end near x=314. Below that the icon sits on File
+       (a narrow screen, or a long clock). The smoke test wants 400-630. */
+    if (x && x < 336)
+        return 0;
+    return x;
 }
 
 /* the picture follows st. force: draw even when it already shows that. */
@@ -294,17 +310,33 @@ void wifi_boot(void)
 
 /* while the desktop is up, ask again so a join or a drop changes the picture.
    Not every pass: about once a second and a half, and not during a drag
-   or an open menu. */
+   or an open menu. One slice of the UART each call: the main loop keeps
+   running, so the pointer does not turn into the hourglass. */
 static void later(unsigned char quiet)
 {
     char ssid[33];
+    unsigned int n;
+    if (asking) {
+        if (!wifi_pump())
+            return;
+        asking = 0;
+        n = wifi_got();
+        follow(settle(n, ssid), ssid);
+        cstack_note();
+        if (hot)
+            tip_show(place(), up == 1 ? ssid : up == 2 ? "No modem" : "Not connected");
+        return;
+    }
     if (quiet || menuNumber)
         return;
     if ((unsigned char)(wifi_tick() - lastTick) < 90)
         return;
     lastTick = wifi_tick();
-    follow(ask(ssid), ssid);
-    cstack_note();
+    if (wifi_begin(raw)) {
+        follow(settle(0xFF00, ssid), ssid);
+        return;
+    }
+    asking = 1;
 }
 
 void wifi_idle(unsigned char quiet)
@@ -316,6 +348,15 @@ void wifi_idle(unsigned char quiet)
     if (deskNote == DN_WIFI) {
         deskNote = 0;
         launch();
+        return;
+    }
+    /* an open menu stays on top: painting the icon here covered the File menu */
+    if (menuNumber) {
+        if (hot) {
+            hot = 0;
+            tip_hide();
+        }
+        later(quiet);
         return;
     }
     x = place();
@@ -346,6 +387,7 @@ void wifi_idle(unsigned char quiet)
     }
     if (!hot) {
         hot = 1;
+        asking = 0;                     /* this one answer, then the idle slices */
         st = ask(ssid);
         lastTick = wifi_tick();
         show(st, 1);

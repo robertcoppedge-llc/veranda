@@ -8,7 +8,11 @@
 ;     ... 420, besides the frame's own at 480: the UART is read every 2.1
 ;     ms or so, 2 bytes at 9600 baud, 8 at 38400 (V94); with ser_fast set
 ;     (vrnet) fifteen, lines 30, 60 ... 450: every 1.05 ms, 6 bytes at
-;     57600, 12 at 115200, inside the 16-byte FIFO; since V144 the grid
+;     57600, 12 at 115200, inside the 16-byte FIFO. ser_fast 2..4
+;     (steps 15, 8, 4) is the press for 230400, 460800 and 921600. The
+;     16-byte FIFO still has the vertical-blank gap, so the two fastest
+;     can overrun it, and the desktop stays at 57600 until a try holds.
+;     Since V144 the grid
 ;     goes on through the vertical blank (480 and 510 too; slow: 480),
 ;     no more 75 lines without a poll from 480 to 30, and the next armed
 ;     is the first of it after the beam's line, so a late interrupt never
@@ -75,7 +79,7 @@ _ser_polls:  .word 0         ; times the UART was read
 _ser_mcr:    .byte $0B       ; DTR, RTS, OUT2
 _ser_ier:    .byte 0         ; the receive interrupts (U_IER bits 0, 2) or 0
 _ser_flow:   .byte 0         ; $80: RTS is down (the ring is full)
-_ser_fast:   .byte 0         ; 0: 8 polls a frame (Term, V94); 1: 16 (vrnet)
+_ser_fast:   .byte 0         ; 0 step 60; 1 step 30; 2 step 15; 3 step 8; 4 step 4
 ; the script back-end
 _ser_sbank:  .byte 0         ; the bank and address of the next byte
 _ser_saddr:  .word $A000
@@ -89,6 +93,9 @@ _ser_logpos: .word 0
 _ser_txbuf:  .res 256
 
 .segment "CODE"
+
+; line step for ser_fast 0..4 (60 Hz frame, VERA line interrupt)
+FastStep: .byte 60, 30, 15, 8, 4
 
 _SerIrq:
 	lda ram_bank
@@ -110,11 +117,13 @@ _SerIrq:
 @b:	stx tmp                 ; (the beam's line: tmp, tmp2)
 	lda VERA_LINE           ; (read: its low byte)
 	sta tmp2
-	lda #30
-	ldx _ser_fast
-	bne @s
-	asl a                   ; (60)
-@s:	sta cnt                 ; (the step)
+	lda _ser_fast
+	cmp #5
+	bcc @ft
+	lda #1                  ; an unknown pace: the 115200 step
+@ft:	tax
+	lda FastStep,x
+	sta cnt                 ; (the step)
 	ldy #0                  ; (the line: y, a)
 @lp:	cpy tmp
 	bne @ne

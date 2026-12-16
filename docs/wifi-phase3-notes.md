@@ -238,3 +238,9 @@ Zimodem's `ATF0` is RTS/CTS, not a raw socket stream. `ATF3` stays the listener.
 
 Installed 16 Dec 2026 about 4:51 PM CT, 37,653 bytes, CRC-32 `89295795`. 57600 was 30.43 s, 2,153 B/s. 115200 was 25.36 s, 2,584 B/s. Both matched the card CRC, and a fetch of all 65,536 bytes matched. 230400 was not tried. The link was left at 115200. These sit on the receive-pump samples (30.7 s and 25.5 s). Turning flow control off for the body did not remove the 75 ms. The numbers are in [wifi-speed-reference.md](wifi-speed-reference.md).
 
+## 15. Where this stands (2026-12-16)
+
+The 75 ms a packet is one pass of Zimodem's loop. `sendNextPacket` sends one packet and returns, and `AT&K0` already left the packet flag set so no XON is required. A rewrite of Dev that stays in this command mode keeps that ceiling. 230400 only removes about 3 s of wire time, and it has dropped the link twice.
+
+The next try is a transparent stream for the body: after GO, `ATO` (or `ATD` with no number) on the open connection, count raw bytes, escape back once at the end. The laptop sends the body with no ACK every 1,024 bytes, because each `+++` spends the guard pause. The 32 KB hold flushes once during a 64 KB file, and that write can drop UART bytes. If the stream is still about 20 s, the time is the card. The other way through the 75 ms is a Zimodem change that sends more than one packet per loop. `ATS40` is already 254. The sheet is [wifi-speed-reference.md](wifi-speed-reference.md).
+

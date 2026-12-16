@@ -172,16 +172,22 @@ static char logl[NLOG][64];     /* the window's log: the overlay stays mapped (L
 static char link_l[56];        /* "921600 baud, in N B/s  overruns N" */
 static unsigned long link_bps, link_bytes;
 static unsigned int link_b100, link_t0, link_oe, link_fail;
-static unsigned char link_arm, sweep_pending;
+static unsigned char link_arm, sweep_pending, step_pending;
 #pragma bss-name (pop)
 static unsigned char nlog;
 enum { E_NONE, E_LAPTOP };
 static unsigned char entry;
 static char ebuf[16];
 static unsigned char elen;
+static char lineb[90];             /* a line the kernel draws, and the copy of an overlay string */
 
 static void text(const char *s, unsigned int x, unsigned int y)
 {
+    if ((unsigned int)s >= 0xA000) {    /* the font reader maps its own bank */
+        strncpy(lineb, s, sizeof lineb - 1);
+        lineb[sizeof lineb - 1] = 0;
+        s = lineb;
+    }
     WPutString((void *)s, x, y);
 }
 
@@ -208,35 +214,40 @@ static void clear(unsigned int y0, unsigned int y1)
 
 static void draw_head(void)
 {
-    static char l[90];
     UseFont(FONT_UI);
     clear(top + 4, top + 74);
     currentMode = SET_BOLD;
     call_ovl(link_line);                /* the rate, and the bytes that arrived */
     currentMode = 0;
-    strcpy(l, "Listening on ");
-    strcat(l, ip[0] ? ip : "(address not known yet)");
-    strcat(l, " port ");
-    utoa(port, l + strlen(l), 10);
-    text(l, left + 12, top + 32);
-    strcpy(l, "Laptop: ");
-    strcat(l, laptop[0] ? laptop : "any home address, the first to give the token is paired");
-    text(l, left + 12, top + 46);
-    strcpy(l, "Token: ");
-    strcat(l, token);
-    strcat(l, "      Push only. Polling the laptop: ");
-    strcat(l, poll ? "on (not built yet)" : "off");
-    text(l, left + 12, top + 60);
+    strcpy(lineb, "Listening on ");
+    strcat(lineb, ip[0] ? ip : "(address not known yet)");
+    strcat(lineb, " port ");
+    utoa(port, lineb + strlen(lineb), 10);
+    text(lineb, left + 12, top + 32);
+    strcpy(lineb, "Laptop: ");
+    strcat(lineb, laptop[0] ? laptop : "any home address, the first to give the token is paired");
+    text(lineb, left + 12, top + 46);
+    strcpy(lineb, "Token: ");
+    strcat(lineb, token);
+    strcat(lineb, "      Push only. Polling the laptop: ");
+    strcat(lineb, poll ? "on (not built yet)" : "off");
+    text(lineb, left + 12, top + 60);
     UseSystemFont();
 }
 
 static void draw_log(void)
 {
-    unsigned char i;
+    unsigned char i, b;
     UseFont(FONT_UI);
     clear(top + 78, bottom - 48);
-    for (i = 0; i < nlog; ++i)
-        text(logl[i], left + 12, top + 92 + i * 14);
+    b = RAMBANK;
+    for (i = 0; i < nlog; ++i) {
+        RAMBANK = obank;
+        strncpy(lineb, logl[i], sizeof lineb - 1);
+        lineb[sizeof lineb - 1] = 0;
+        RAMBANK = b;
+        WPutString(lineb, left + 12, top + 92 + i * 14);
+    }
     UseSystemFont();
 }
 
@@ -262,6 +273,8 @@ static void draw_msg(void)
 
 static void event(const char *s)
 {
+    unsigned char b = RAMBANK;
+    RAMBANK = obank;                    /* logl is in the overlay's bank */
     if (nlog == NLOG) {
         memmove(logl[0], logl[1], sizeof logl[0] * (NLOG - 1));
         --nlog;
@@ -269,6 +282,7 @@ static void event(const char *s)
     strncpy(logl[nlog], s, sizeof logl[0] - 1);
     logl[nlog][sizeof logl[0] - 1] = 0;
     ++nlog;
+    RAMBANK = b;
     draw_log();
 #ifdef DEV_TEST
     {
@@ -287,8 +301,8 @@ static void say(const char *s)
 }
 
 /*---------------------------------------------------------------- CRCs */
-static unsigned long crc32t[16];          /* (a nibble at a time: 64 bytes, not 1 KB: the program's RAM is tight) */
-#pragma bss-name (push, "OVL1BSS")           /* (CRC-8: tick() has this bank in; main RAM stops at $85FF) */
+#pragma bss-name (push, "OVL1BSS")           /* tick() and call_ovl have this bank in; main RAM stops at $85FF */
+static unsigned long crc32t[16];          /* a nibble at a time: 64 bytes, not 1 KB */
 static unsigned char crc8t[256];
 #pragma bss-name (pop)
 static void crc_init(void)
@@ -1597,6 +1611,10 @@ static void proto_line(void)
         sweep_pending = 1;              /* after this session ends: ATB must not go out as a laptop byte */
         out("OK sweep");
         hang_after = 1;
+    } else if (!strcmp(w, "STEP")) {
+        step_pending = 1;               /* one rung of the ladder, after the laptop has hung up */
+        out("OK step");
+        hang_after = 1;
     } else if (!strcmp(w, "BYE")) {
         out("OK bye");
         hang_after = 1;
@@ -1701,6 +1719,11 @@ static void tick_main(void)
         op == OP_NONE && qi == qn) {
         sweep_pending = 0;              /* the laptop has hung up: climb the rates */
         speed_sweep();
+    }
+    if (step_pending && mst == M_RUN && !session && !pend_cid && !nwait &&
+        op == OP_NONE && qi == qn) {
+        step_pending = 0;
+        speed_step();
     }
     if (mst == M_SYNC) {
         c = ser_sync_tick(sreply);

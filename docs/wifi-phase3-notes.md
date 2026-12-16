@@ -218,3 +218,7 @@ The bank hold left 57600 at about 1,970 B/s. Dev asks for one modem packet and w
 
 57600 was 30.86 s, 2,123 B/s, the same as the XON-ahead sends. 115200 finished: 25.81 s, 2,539 B/s, card CRC matched, STAT stayed at 115200. The restore send at 115200 was 25.72 s, 2,548 B/s. 230400 closed the connection at 2.44 s and Dev stepped back to 115200. The link was left at 115200. Kevin's shared card-status interrupt is not this pin. The numbers are in [wifi-speed-reference.md](wifi-speed-reference.md).
 
+## 11. Stay on the UART during a PUT (2026-12-16)
+
+The one-XON-ahead send and the UART interrupt left 57600 at 30.86 s and 115200 at 25.8 s. A 254-byte packet at 115200 is about 22 ms on the wire, and the main loop was not back at the ring until the packet was already there, so the next XON did not overlap the payload. While a PUT is open, `tick_main` now keeps reading for up to half a second before it returns to the kernel. The rate line is not drawn during that. The hold still flushes with no packet in flight, and the read-back starts only after `fh` is cleared. The transmit buffer is 940 bytes so the link ends at `$85E6`. The numbers go in [wifi-speed-reference.md](wifi-speed-reference.md).
+

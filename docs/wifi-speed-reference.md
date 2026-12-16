@@ -98,6 +98,32 @@ Installed about 2:27 PM CT: `VERANDA/APPS/Internet/Veranda Dev.cvt`, 37,653 byte
 
 `ATF0` was sent before the listen command. That is the step that took the modem out of the mode the listener was using. The file source is back to the XON-burst Dev, which was answering, so the next install can listen. A raw stream has to be turned on after the listen is up, not before it. A reset and opening Veranda Dev is what makes a greeting possible again. If the greeting is still missing, the Wi-Fi card needs a power cycle so the modem reboots, and then Veranda Dev is opened.
 
+## Listener still down after a reopen (16 Dec 2026)
+
+About 3:41 PM CT, Veranda Dev was closed and opened again. The card still has the raw-body file (37,653 bytes, CRC-32 `36180159`). The install of the XON-burst cvt connected and then waited 20 seconds with no reply, so the file was not sent. A follow-up connection was accepted and returned no bytes for 8 seconds. AUTH never completed, so this Dev cannot replace itself over Wi-Fi.
+
+The replacement cvt is built at `apps/dev/Veranda Dev.cvt`: 37,399 bytes, CRC-32 `3b349e2c`, and it contains `ATF3`. It is not on the card. The card path is `VERANDA/APPS/Internet/Veranda Dev.cvt`. No control-file time.
+
+About 4:01 PM CT the card was on this PC as `E:`. `VERANDA/APPS/Internet/Veranda Dev.cvt` was the raw-body file (37,653 bytes, CRC-32 `36180159`, `ATF0`). It was replaced with the local XON-burst cvt. A read-back from the card was 37,399 bytes, CRC-32 `3b349e2c`, `ATF3`. The previous file is `C:\Users\rober\AppData\Local\Temp\Veranda-Dev-raw-36180159.cvt`. Eject then removed `E:`. The card still has to go back into the X16 before a greeting can be checked.
+
+## Card restore of the XON burst (16 Dec 2026)
+
+About 4:38 PM CT, after the card was back in the X16 and Veranda Dev was open. STAT was `baud=57600`. `CTRL64K.BIN` (65,536 bytes, CRC-32 `0b073b6e`) was sent twice.
+
+57600 was 31.21 s, 2,100 B/s, card CRC matched. One STEP then left the link at 115200. 115200 was 27.74 s, 2,362 B/s, card CRC matched. A fetch of all 65,536 bytes matched the laptop copy (25.8 s). STAT afterward stayed `baud=115200`. 230400 was not tried. The link was left at 115200, with `/DEV/CONTROL/CTRL64K.BIN` on the card.
+
+These sit on the earlier XON-burst samples (30.5 s and 27.5 s). The card copy of that build listens and finishes both rungs.
+
+## Packets with flow control off (16 Dec 2026)
+
+`ATF0` on this Zimodem is RTS/CTS. The listener stays `ATF3`. After a PUT's GO has been answered, Dev sends `AT&K0` so packets follow with no XON, then `ATF3` again before the card read-back. The transmit buffer is 420 bytes. The link ends at `$85D7`. Overlay 1 still ends at `$BFF6`.
+
+Installed over Wi-Fi about 4:51 PM CT, then Dev opened again: `VERANDA/APPS/Internet/Veranda Dev.cvt`, 37,653 bytes, CRC-32 `89295795`. STAT was `baud=57600`. `CTRL64K.BIN` (65,536 bytes, CRC-32 `0b073b6e`) was sent twice.
+
+57600 was 30.43 s, 2,153 B/s, card CRC matched. One STEP then left the link at 115200. 115200 was 25.36 s, 2,584 B/s, card CRC matched. A fetch of all 65,536 bytes matched the laptop copy (23.6 s). STAT afterward stayed `baud=115200`. 230400 was not tried. The link was left at 115200, with `/DEV/CONTROL/CTRL64K.BIN` on the card.
+
+These sit on the receive-pump samples (30.7 s and 25.5 s). 115200 is about 2 s faster than the XON-burst card restore (27.74 s). The 75 ms a packet is still there.
+
 ## Other files, not rows on this sheet
 
 These used the packet-write path. They are here so they are not pasted in as control-file numbers.

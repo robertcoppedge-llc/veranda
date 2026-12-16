@@ -19,7 +19,7 @@ implementation permission: nothing below is built until Robert gives the go.
 |---|---|---|---|
 | desktop-icons | Robert, 2026-12-13 | OPEN | Free icons on the desktop (the dock half shipped in PR #8) |
 | prg-wrapper | Robert, 2026-12-13 | OPEN | A wrapper for standard PRG apps: the Run dialog still shows the file name |
-| card-irq-sd-cache | Kevin, 2026-12-15 | OPEN | Shared card interrupt for status changes; smarter memory cache while writing the SD card |
+| card-irq | Kevin, 2026-12-15 | OPEN | Shared card interrupt for status changes. The SD-cache half shipped 2026-12-16 |
 | file-over-512k | Robert, 2026-12-15 | RECORDED | Any file over 512 KB: Veranda's transfer limit. Not a go |
 
 ### Free icons on the desktop (Robert, 2026-12-13, t1268u/t1272u)
@@ -36,14 +36,13 @@ The dock half of this note shipped in PR #8: a pin may be an application or a .P
   3. The icon is a Pixel tool asset (see the pixel-x16 note of 2026-12-13), not drawn on the X16.
   4. Agents need a CLI for setting the Veranda wrapper app config asset (project-x16 note of 2026-12-13; icon verb in pixel-cli).
 
-### Card interrupt, and caching while the SD card is written (Kevin, 2026-12-15, on the phone with Robert)
+### Card interrupt (Kevin, 2026-12-15, on the phone with Robert)
 
-Kevin, about the TexElec serial and network card, while he was on the phone. Recorded the same evening. Not permission to build.
+Kevin, about the TexElec serial and network card, while he was on the phone. Recorded the same evening. The cache half of this note is done (see closed notes, 2026-12-16). The interrupt is still open. Not permission to build that half.
 
 - The card has a hardware interrupt. Kevin called it shared. He said it will let you know if the card status changes, or something to that effect. He did not name the pin, which status bits it covers, or what the interrupt is shared with.
-- Writing the SD card could be more clever about caching in memory. He did not describe the cache.
 
-What the code does today, so this is not lost: the serial driver polls the 16C550 from VERA's line interrupt and leaves the UART's own interrupt off (`IER` 0 in `sdk/lib/vrser.s`). That poll is what runs out of FIFO room at the higher baud rates. A large push also reads the new file back off the card to check it, and that read is the long wait. This note does not change either one.
+What the code does today: the serial driver polls the 16C550 from VERA's line interrupt and leaves the UART's own interrupt off (`IER` 0 in `sdk/lib/vrser.s`). On the TexElec card the modem ignores RTS, so the 8 KB ring's flow control does not stop the chip. A late poll still overruns the 16-byte FIFO. This note does not turn that interrupt on.
 
 ### Files over 512 KB (Robert, 2026-12-15)
 

@@ -29,7 +29,8 @@ Time is from the PUT through the `OK` CRC line. That includes the card reading t
 | UART receive interrupt | Same receive path. `ser_open` asks for IER `0x05` (received data and line status), as Term does with I on. The VERA line poll stays. Commit `64379d9`. Installed CRC-32 `ceb826cc`. Link still ends at `$85BA`. | Yes. 16 Dec 2026, about 1:06 PM CT. 57600, 115200, then 230400. |
 | Receive pump | Same interrupt and one XON ahead. During a PUT, Dev keeps reading the UART instead of returning to the kernel, so the next XON goes out while this packet's payload is still arriving. The rate line is not drawn during the PUT. Transmit buffer 940 bytes. Link ends at `$85E6`. Commit `91a74ac`. Installed CRC-32 `f4f0da42`. | Yes. 16 Dec 2026, about 1:36 PM CT. 57600 and 115200. The 230400 step did not come back. |
 | XON burst | Same pump. While a PUT is open, Dev asks for up to four packets at once (this one plus three XONs, about 1 KB), and only for bytes still inside the current 1,024-byte chunk. The card write still waits until nothing is in flight. Transmit buffer 620 bytes. Link ends at `$85D1`. Commit `55048bf`. Installed CRC-32 `25364de9`. | Yes. 16 Dec 2026, about 2:19 PM CT. 57600, then 115200. No step to 230400. |
-| Raw body | The modem was set to `ATF0` before it was told to listen. Transmit buffer 524 bytes. Link ends at `$85ED`. Commit `e346e0e`. Installed CRC-32 `36180159`. The source here is back to the XON burst, so the next install answers again. | Installed about 2:27 PM CT. It did not stay up. No control-file time. |
+| Raw body | The modem was set to `ATF0` before it was told to listen. Transmit buffer 524 bytes. Link ends at `$85ED`. Commit `e346e0e`. Installed CRC-32 `36180159`. `ATF0` on this Zimodem is RTS/CTS. The listener was restored after this (`c0a4472`). | Installed about 2:27 PM CT. It did not stay up. No control-file time. |
+| Flow off | The listener stays `ATF3`. After a PUT's GO has been answered, Dev sends `AT&K0` (flow control off, packet flag left set) so packets follow with no XON, then `ATF3` again before the card read-back. Transmit buffer 420 bytes. Link ends at `$85D7`. Overlay 1 still ends at `$BFF6`. Installed CRC-32 `89295795`. | Yes. 16 Dec 2026, about 4:51 PM CT. 57600, then 115200. No step to 230400. |
 
 ## Results
 
@@ -46,6 +47,8 @@ Time is from the PUT through the `OK` CRC line. That includes the card reading t
 | Receive pump | 30.7 s, 2,133 B/s, card CRC matched | 25.5 s, 2,573 B/s, card CRC matched. STAT stayed `baud=115200` | STEP toward 230400 did not answer again. Port 6464 accepts and closes with no bytes | not tried | not tried | Last STAT before that STEP: `baud=115200`. The file had just CRC-matched |
 | XON burst | 30.5 s, 2,147 B/s, card CRC matched | 27.5 s, 2,384 B/s, card CRC matched. STAT stayed `baud=115200` | not tried | not tried | not tried | Link left at 115200. File is `/DEV/CONTROL/CTRL64K.BIN` |
 | Raw body | no time. The listener did not stay up | no time | not tried | not tried | not tried | One `VDEV1`, then port 6464 accepts and closes with no bytes |
+| XON burst, card restore | 31.21 s, 2,100 B/s, card CRC matched | 27.74 s, 2,362 B/s, card CRC matched. STAT stayed `baud=115200` | not tried | not tried | not tried | About 4:38 PM CT, after the cvt was copied onto the card. Fetch of all 65,536 bytes matched. Link left at 115200 |
+| Flow off | 30.43 s, 2,153 B/s, card CRC matched | 25.36 s, 2,584 B/s, card CRC matched. STAT stayed `baud=115200` | not tried | not tried | not tried | About 4:51 PM CT. Fetch of all 65,536 bytes matched (23.6 s). Link left at 115200. File is `/DEV/CONTROL/CTRL64K.BIN` |
 
 57600 on the packet-write path is about a third of the 5,760 B/s the wire can carry. The bank-hold samples at 57600 (1,975 and 1,963 B/s) sit in that same band. 115200 still closed the link, this time at 3.81 s, and Dev stepped back to 57600, so the faster rungs were not tried. At about 2,000 B/s, 3.81 s is roughly the first 8 KB. A 32 KB hold would not have been written yet. An 8 KB hold (one bank) would be flushing right then.
 
@@ -97,6 +100,48 @@ Installed about 2:18 PM CT, after a reset and opening Veranda Dev: `VERANDA/APPS
 Installed about 2:27 PM CT: `VERANDA/APPS/Internet/Veranda Dev.cvt`, 37,653 bytes, CRC-32 `36180159`. The link ends at `$85ED`. The desktop was asked to open it again. One greeting, `VDEV1`, came back once. After that, port 6464 accepts and closes with no bytes. There is no control-file time. 57600 and 115200 were not run.
 
 `ATF0` was sent before the listen command. That is the step that took the modem out of the mode the listener was using. The file source is back to the XON-burst Dev, which was answering, so the next install can listen. A raw stream has to be turned on after the listen is up, not before it. A reset and opening Veranda Dev is what makes a greeting possible again. If the greeting is still missing, the Wi-Fi card needs a power cycle so the modem reboots, and then Veranda Dev is opened.
+
+## Listener still down after a reopen (16 Dec 2026)
+
+About 3:41 PM CT, Veranda Dev was closed and opened again. The card still has the raw-body file (37,653 bytes, CRC-32 `36180159`). The install of the XON-burst cvt connected and then waited 20 seconds with no reply, so the file was not sent. A follow-up connection was accepted and returned no bytes for 8 seconds. AUTH never completed, so this Dev cannot replace itself over Wi-Fi.
+
+The replacement cvt is built at `apps/dev/Veranda Dev.cvt`: 37,399 bytes, CRC-32 `3b349e2c`, and it contains `ATF3`. It is not on the card. The card path is `VERANDA/APPS/Internet/Veranda Dev.cvt`. No control-file time.
+
+About 4:01 PM CT the card was on this PC as `E:`. `VERANDA/APPS/Internet/Veranda Dev.cvt` was the raw-body file (37,653 bytes, CRC-32 `36180159`, `ATF0`). It was replaced with the local XON-burst cvt. A read-back from the card was 37,399 bytes, CRC-32 `3b349e2c`, `ATF3`. The previous file is `C:\Users\rober\AppData\Local\Temp\Veranda-Dev-raw-36180159.cvt`. Eject then removed `E:`. The card still has to go back into the X16 before a greeting can be checked.
+
+## Card restore of the XON burst (16 Dec 2026)
+
+About 4:38 PM CT, after the card was back in the X16 and Veranda Dev was open. STAT was `baud=57600`. `CTRL64K.BIN` (65,536 bytes, CRC-32 `0b073b6e`) was sent twice.
+
+57600 was 31.21 s, 2,100 B/s, card CRC matched. One STEP then left the link at 115200. 115200 was 27.74 s, 2,362 B/s, card CRC matched. A fetch of all 65,536 bytes matched the laptop copy (25.8 s). STAT afterward stayed `baud=115200`. 230400 was not tried. The link was left at 115200, with `/DEV/CONTROL/CTRL64K.BIN` on the card.
+
+These sit on the earlier XON-burst samples (30.5 s and 27.5 s). The card copy of that build listens and finishes both rungs.
+
+## Packets with flow control off (16 Dec 2026)
+
+`ATF0` on this Zimodem is RTS/CTS. The listener stays `ATF3`. After a PUT's GO has been answered, Dev sends `AT&K0` so packets follow with no XON, then `ATF3` again before the card read-back. The transmit buffer is 420 bytes. The link ends at `$85D7`. Overlay 1 still ends at `$BFF6`.
+
+Installed over Wi-Fi about 4:51 PM CT, then Dev opened again: `VERANDA/APPS/Internet/Veranda Dev.cvt`, 37,653 bytes, CRC-32 `89295795`. STAT was `baud=57600`. `CTRL64K.BIN` (65,536 bytes, CRC-32 `0b073b6e`) was sent twice.
+
+57600 was 30.43 s, 2,153 B/s, card CRC matched. One STEP then left the link at 115200. 115200 was 25.36 s, 2,584 B/s, card CRC matched. A fetch of all 65,536 bytes matched the laptop copy (23.6 s). STAT afterward stayed `baud=115200`. 230400 was not tried. The link was left at 115200, with `/DEV/CONTROL/CTRL64K.BIN` on the card.
+
+These sit on the receive-pump samples (30.7 s and 25.5 s). 115200 is about 2 s faster than the XON-burst card restore (27.74 s). The 75 ms a packet is still there.
+
+## Where this stands (16 Dec 2026, end of day)
+
+The Dev on the card is the flow-off build: `VERANDA/APPS/Internet/Veranda Dev.cvt`, 37,653 bytes, CRC-32 `89295795`. The link was left at 115200. Dev was answering. `/DEV/CONTROL/CTRL64K.BIN` is the control file, CRC-32 `0b073b6e`.
+
+The best control-file times are 30.4 s at 57600 (2,153 B/s) and 25.4 s at 115200 (2,584 B/s). The wire itself is about 11.4 s at 57600 and about 5.7 s at 115200. The rest is about 75 ms on each of the 258 packets, and it is the same at both rates. Bank hold, one XON ahead, the UART interrupt, the receive pump, four XONs at once, and `AT&K0` all left that 75 ms in place. `AT&K0` delivers the packets with no XON, so the wait is one pass of the modem loop per packet: `sendNextPacket` sends one packet and returns.
+
+A rewrite of Dev against this same command mode would keep that ceiling. 230400 is the wrong next rung. The payload there is about 2.8 s of wire, so a clean run would only remove about 3 s, and that rung has already dropped the link twice (closed at 2.44 s on the UART-interrupt build; the receive-pump STEP never came back).
+
+What can still move the time:
+
+1. Transparent stream for the body only. After GO has been answered, `ATO` (or `ATD` with no number) switches the open connection out of packet mode. Dev counts raw bytes and escapes back to command mode once, at the end. The laptop has to send the body without an ACK every 1,024 bytes, because each `+++` spends the modem's guard pause. The hold is 32 KB, so a 64 KB file flushes the card once in the middle. If that write falls behind the UART, bytes drop. The control file contains `+` (byte `0x2B`); a continuous stream does not meet the guard silence around `+++`, which is what keeps those bytes from escaping the modem. The listener stays `ATF3`. `ATF0` stays unused: on this firmware it is RTS/CTS, and sending it before `ATA` is what took the listener down.
+2. If that stream is still about 20 s, the time is the card write. A tighter copy loop is the thing to look at then.
+3. A Zimodem change that sends more than one packet per loop pass, or drains the socket in one pass. `ATS40` is already 254, and 255 is the firmware's ceiling, so fewer packets is a firmware change too.
+
+Copies kept on this PC: the raw-body cvt at `C:\Users\rober\AppData\Local\Temp\Veranda-Dev-raw-36180159.cvt` (37,653 bytes, CRC-32 `36180159`), and the XON-burst cvt at `C:\Users\rober\AppData\Local\Temp\Veranda-Dev-burst-3b349e2c.cvt` (37,399 bytes, CRC-32 `3b349e2c`).
 
 ## Other files, not rows on this sheet
 

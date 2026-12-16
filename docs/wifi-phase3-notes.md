@@ -232,3 +232,15 @@ Installed 16 Dec 2026 about 1:35 PM CT, 37,145 bytes, CRC-32 `f4f0da42`. 57600 w
 
 `ATF3` made every 254 bytes its own packet and its own XON, and that 75 ms stayed when several XONs were queued. A build set the listener to `ATF0` before `ATA`. Installed 16 Dec 2026 about 2:27 PM CT, 37,653 bytes, CRC-32 `36180159`. It greeted once and then port 6464 accepted and closed with no bytes. No control-file time. `ATF0` has to wait until the listen is up. This tree is the XON-burst Dev again so the next install answers. The note is in [wifi-speed-reference.md](wifi-speed-reference.md).
 
+## 14. Packets with flow control off (2026-12-16)
+
+Zimodem's `ATF0` is RTS/CTS, not a raw socket stream. `ATF3` stays the listener. After a PUT's GO has been answered, Dev sends `AT&K0`. On the X16 build of Zimodem that turns flow control off and leaves the packet flag set, so `sendNextPacket` keeps going without another XON. `ATF3` is sent again before the card read-back, and again if the session drops. An XON is not sent while flow control is off, because the modem would take it as a command character. The transmit buffer is 420 bytes so the link ends at `$85D7`. Overlay 1 is unchanged and still ends at `$BFF6`.
+
+Installed 16 Dec 2026 about 4:51 PM CT, 37,653 bytes, CRC-32 `89295795`. 57600 was 30.43 s, 2,153 B/s. 115200 was 25.36 s, 2,584 B/s. Both matched the card CRC, and a fetch of all 65,536 bytes matched. 230400 was not tried. The link was left at 115200. These sit on the receive-pump samples (30.7 s and 25.5 s). Turning flow control off for the body did not remove the 75 ms. The numbers are in [wifi-speed-reference.md](wifi-speed-reference.md).
+
+## 15. Where this stands (2026-12-16)
+
+The 75 ms a packet is one pass of Zimodem's loop. `sendNextPacket` sends one packet and returns, and `AT&K0` already left the packet flag set so no XON is required. A rewrite of Dev that stays in this command mode keeps that ceiling. 230400 only removes about 3 s of wire time, and it has dropped the link twice.
+
+The next try is a transparent stream for the body: after GO, `ATO` (or `ATD` with no number) on the open connection, count raw bytes, escape back once at the end. The laptop sends the body with no ACK every 1,024 bytes, because each `+++` spends the guard pause. The 32 KB hold flushes once during a 64 KB file, and that write can drop UART bytes. If the stream is still about 20 s, the time is the card. The other way through the 75 ms is a Zimodem change that sends more than one packet per loop. `ATS40` is already 254. The sheet is [wifi-speed-reference.md](wifi-speed-reference.md).
+

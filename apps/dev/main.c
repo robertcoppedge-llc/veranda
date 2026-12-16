@@ -369,7 +369,7 @@ static unsigned int wait_id[2];        /* connections the modem is holding until
 static unsigned char nwait;
 static unsigned long shot_left;         /* bytes of VRAM still to send (0: none) */
 static unsigned char vh, gh, lst;       /* the file read back from the card (verifying); FETCH: the file being read; LIST: a listing is open */
-static unsigned char txbuf[1004];          /* a shot stops before a 256-byte read would pass the end */
+static unsigned char txbuf[940];           /* a shot stops before a 256-byte read would pass the end */
 static unsigned int txh, txt, sendn;
 
 static void sendstr(const char *s)
@@ -645,7 +645,10 @@ static unsigned char hold_bank, hold_nb; /* consecutive RAM banks for one PUT; 0
 static unsigned int hold_at;             /* bytes sitting in those banks, not on the card yet */
 
 /* the next packet, while this one is still arriving. Only mid-chunk, with the hold
-   banks taking the bytes, so the card write and the ACK stay in a quiet gap. */
+   banks taking the bytes, so the card write and the ACK stay in a quiet gap.
+   tick_main stays in its receive loop during a PUT, so this XON goes out while
+   the payload is still on the wire. One pass of the kernel per frame was late:
+   at 115200 the packet was already in the ring. */
 static void pull_ahead(void)
 {
     unsigned int cap;
@@ -1756,10 +1759,11 @@ static void proto_byte(unsigned char c)
 static unsigned char lastcr;
 static void tick_main(void)
 {
-    unsigned int n, i, t;
-    unsigned char c;
+    unsigned int n, i, t, spin0 = 0, spins = 0;
+    unsigned char c, spinning = 0;
     if (mst == M_OFF || mst == M_GONE)
         return;
+again:
     ser_wake();
     if (mst == M_SYNC && ser_sync_new) {
         ser_sync_new = 0;
@@ -1859,6 +1863,17 @@ static void tick_main(void)
         asm("jmp $FFFF");
 #endif
     }
+    /* A PUT stays here so the next XON (pull_ahead) is sent while this
+       packet's payload is still arriving, instead of after a tour of the
+       kernel. The card write and the read-back stay outside: pull_ahead
+       stops at the chunk, and put_end clears fh before the verify. */
+    if (!spinning) {
+        spinning = 1;
+        spin0 = ser_frames;
+    }
+    if (fh && session && !hang_after && !vh && !gh && !lst && mst == M_RUN &&
+        (pst || ((unsigned int)(ser_frames - spin0) < 30 && ++spins < 8000)))
+        goto again;
 }
 
 /* the program runs with overlay 1 (LIST, GET, INSTALL: the code that does not fit below $8800) mapped at $A000 */
@@ -2041,6 +2056,8 @@ static void link_note(void)
     link_bytes = 0;
     link_t0 = ser_frames;
     link_oe = ser_oe;
+    if (fh)
+        return;                         /* drawing the rate is the gap between packets */
     currentMode = SET_BOLD;
     SetPattern(0);
     WRectangle(left + 1, top + 4, right - 1, top + 20);

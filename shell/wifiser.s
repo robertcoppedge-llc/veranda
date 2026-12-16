@@ -13,17 +13,20 @@
 .include "veranda.inc"
 
 .importzp ptr1
-.export _wifi_rx, _wifi_tick, _wifi_src, _wifiX, _wifiBtn
+.export _wifi_rx, _wifi_begin, _wifi_pump, _wifi_got, _wifi_tick, _wifi_src, _wifiX, _wifiBtn
 
 .segment "BSS"
 
 _wifiX:	.res 2
 _wifiBtn: .res 1
+wxPtr:	.res 2
 wxLen:	.res 1
 wxGot:	.res 1
 wxT0:	.res 1
 wxQuiet:	.res 1
 wxDv:	.res 1
+wxDi:	.res 1
+wxSt:	.res 1
 
 .segment "CODE"
 
@@ -41,29 +44,97 @@ _wifi_src:
 
 .segment "OVERLAY20"
 
-; unsigned int __fastcall__ wifi_rx(unsigned char *buf)
-; low byte: the count (a 0 follows it). High byte $FF: no UART.
-_wifi_rx:
-	sta ptr1
-	stx ptr1+1
+; The desktop calls wifi_begin once, then wifi_pump once each time it
+; goes idle. A pump only reads what is already in the UART and returns.
+; It does not wait on the jiffy: that wait was the hourglass (the main
+; loop stood still longer than the busy pointer's 20 frames, and a click
+; in that gap was already up when the loop ran again).
+;
+; Rates, divisor for the 14.7456 MHz crystal (921600 / baud): 57600, 115200,
+; 230400, 460800, 921600. The first answer of a few bytes wins.
+;
+; unsigned char __fastcall__ wifi_begin(unsigned char *buf)
+; 0: a query is in progress. 1: no UART (nothing to pump).
+_wifi_begin:
+	sta wxPtr
+	stx wxPtr+1
 	jsr WxProbe
 	bne @uart
-	lda #0
-	ldx #$FF
+	stz wxSt
+	lda #1
+	ldx #0
 	rts
-@uart:	lda #8                  ; 115200
-	jsr WxAsk
+@uart:	stz wxDi
+	jsr WxArm
+	lda #0
+	ldx #0
+	rts
+
+; unsigned char wifi_pump(void)
+; 0: still waiting. 1: finished (wifi_got is the count).
+_wifi_pump:
+	lda wxSt
+	beq @idle
+	jsr WxPtr
+	jsr WxTake
+	lda wxGot
+	beq @cap
+	jsr $FFDE
+	sec
+	sbc wxQuiet
+	cmp #4                  ; a short quiet: the answer has arrived
+	bcc @cap
+	lda wxLen
+	cmp #4                  ; a few bytes, not a fragment
+	bcs @ok
+@cap:	jsr $FFDE
+	sec
+	sbc wxT0
+	cmp #12                 ; a fifth of a second at this rate, then the next
+	bcc @busy
 	lda wxLen
 	cmp #4
-	bcs @out
-	lda #16                 ; 57600
-	jsr WxAsk
-@out:	lda #0
+	bcs @ok
+	ldx wxDi
+	inx
+	lda WxDv,x
+	beq @ok                 ; no further rate
+	stx wxDi
+	jsr WxArm
+@busy:	lda #0
+	ldx #0
+	rts
+@ok:	stz wxSt
+	lda #0
 	ldy wxLen
 	sta (ptr1),y
+	lda #1
+	ldx #0
+	rts
+@idle:	lda #0
+	ldx #0
+	rts
+
+; unsigned int wifi_got(void): the byte count from the finished query.
+_wifi_got:
 	lda wxLen
 	ldx #0
 	rts
+
+; unsigned int __fastcall__ wifi_rx(unsigned char *buf)
+; Boot only: the same query, waited out here (the desktop is not up yet).
+; Low byte: the count (a 0 follows it). High byte $FF: no UART.
+_wifi_rx:
+	jsr _wifi_begin
+	cmp #0
+	beq @w
+	lda #0
+	ldx #$FF
+	rts
+@w:	jsr _wifi_pump
+	cmp #0                  ; the return does ldx #0, and that sets Z
+	beq @w
+	jmp _wifi_got
 
 ; unsigned char wifi_tick(void): the jiffy, so the desktop can ask again later
 _wifi_tick:
@@ -91,9 +162,19 @@ WxProbe:	lda #$55
 @yes:	lda #1
 	rts
 
-; a = the divisor. wxLen = the bytes stored. Waits out the answer.
-WxAsk:	sta wxDv
+; ptr1 = the caller's buffer (kept in BSS: zp does not survive the next call)
+WxPtr:	lda wxPtr
+	sta ptr1
+	lda wxPtr+1
+	sta ptr1+1
+	rts
+
+; arm the rate WxDv[wxDi] and send ATI. wxSt = 1.
+WxArm:	ldx wxDi
+	lda WxDv,x
+	sta wxDv
 	stz wxLen
+	stz wxGot
 	sei                     ; the divisor only: the jiffies need the interrupt
 	lda #$83
 	ldy #3
@@ -134,37 +215,33 @@ WxAsk:	sta wxDv
 	plx
 	inx
 	bra @sb
-@go:	stz wxGot
-	jsr $FFDE               ; jiffies: the emulator delivers bytes on the tick
+@go:	jsr WxPtr
+	jsr $FFDE
 	sta wxT0
 	sta wxQuiet
+	lda #1
+	sta wxSt
+	rts
+
+; bytes already waiting, into the buffer. Does not spin.
+WxTake:	ldx #16
 @lp:	ldy #5
 	jsr WxRd
 	and #1
-	beq @no
+	beq @r
 	ldy #0
 	jsr WxRd
 	ldy wxLen
 	cpy #180
-	bcs @no
+	bcs @r
 	sta (ptr1),y
 	inc wxLen
 	lda #1
 	sta wxGot
 	jsr $FFDE
 	sta wxQuiet
-@no:	lda wxGot
-	beq @cap
-	jsr $FFDE
-	sec
-	sbc wxQuiet
-	cmp #8                  ; a short silence: the answer has arrived
-	bcs @r
-@cap:	jsr $FFDE
-	sec
-	sbc wxT0
-	cmp #40                 ; two thirds of a second, then give up
-	bcc @lp
+	dex
+	bne @lp
 @r:	rts
 
 ; a byte out, while the transmitter has room
@@ -218,3 +295,5 @@ WxRd:	tya
 .segment "OVL20RO"
 
 WxCmd:	.byte "ATI", 13, 0
+; 57600, 115200, 230400, 460800, 921600 (921600 / baud), then stop
+WxDv:	.byte 16, 8, 4, 2, 1, 0

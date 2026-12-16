@@ -19,6 +19,8 @@ implementation permission: nothing below is built until Robert gives the go.
 |---|---|---|---|
 | desktop-icons | Robert, 2026-12-13 | OPEN | Free icons on the desktop (the dock half shipped in PR #8) |
 | prg-wrapper | Robert, 2026-12-13 | OPEN | A wrapper for standard PRG apps: the Run dialog still shows the file name |
+| card-irq-sd-cache | Kevin, 2026-12-15 | OPEN | Shared card interrupt for status changes; smarter memory cache while writing the SD card |
+| file-over-512k | Robert, 2026-12-15 | RECORDED | Any file over 512 KB: Veranda's transfer limit. Not a go |
 
 ### Free icons on the desktop (Robert, 2026-12-13, t1268u/t1272u)
 
@@ -33,3 +35,25 @@ The dock half of this note shipped in PR #8: a pin may be an application or a .P
   2. project-x16 must be able to specify and maintain each app's wrapper parameters (the icon and whatever else the wrapper defines). See the project-x16 note of 2026-12-13.
   3. The icon is a Pixel tool asset (see the pixel-x16 note of 2026-12-13), not drawn on the X16.
   4. Agents need a CLI for setting the Veranda wrapper app config asset (project-x16 note of 2026-12-13; icon verb in pixel-cli).
+
+### Card interrupt, and caching while the SD card is written (Kevin, 2026-12-15, on the phone with Robert)
+
+Kevin, about the TexElec serial and network card, while he was on the phone. Recorded the same evening. Not permission to build.
+
+- The card has a hardware interrupt. Kevin called it shared. He said it will let you know if the card status changes, or something to that effect. He did not name the pin, which status bits it covers, or what the interrupt is shared with.
+- Writing the SD card could be more clever about caching in memory. He did not describe the cache.
+
+What the code does today, so this is not lost: the serial driver polls the 16C550 from VERA's line interrupt and leaves the UART's own interrupt off (`IER` 0 in `sdk/lib/vrser.s`). That poll is what runs out of FIFO room at the higher baud rates. A large push also reads the new file back off the card to check it, and that read is the long wait. This note does not change either one.
+
+### Files over 512 KB (Robert, 2026-12-15)
+
+Recorded. Not a go. This is a Veranda transfer limit, for any file over 512 KB. It is not a rule for one program or one reel.
+
+Tonight's push refused WORMHOLE.REL (942,731 bytes) with `ERR too big: 512 KB at most for a file.` That file is only the example that hit the limit.
+
+What the code does today: `MAXFILE` in `apps/dev/main.c` is `0x80000` (512 KB). A PUT larger than that is refused with that error before anything is written. An INSTALL outside 16 bytes to 512 KB is refused with `size: 16 bytes to 512 KB`. A PRG that runs beside Veranda still has its own smaller cap (38,657 bytes).
+
+Ways to handle any such file, when there is a go. Not chosen:
+
+- Raise the transfer limit, if the protocol and the card can take a larger file.
+- Split and reassemble as a general transfer: any file, in pieces, put back together on the other side. Streaming or loading in chunks is that same transfer, not a loader for one reel.

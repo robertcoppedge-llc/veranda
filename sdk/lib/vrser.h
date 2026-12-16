@@ -27,7 +27,10 @@ extern volatile unsigned char ser_on;           /* 0 off, 1 the 16C550, 2 the sc
 extern volatile unsigned char ser_lo;           /* the UART's address: $9F00 + ser_lo */
 extern volatile unsigned char ser_rxbank;       /* the receive ring's RAM bank (8 KB) */
 extern volatile unsigned char ser_mcr, ser_ier, ser_flow;
-extern volatile unsigned char ser_fast;         /* 1: 16 polls a frame (before ser_open) */
+/* 0: step 60 (Term). 1: step 30 (57600 and 115200). 2: step 15 (230400).
+   3: step 8 (460800). 4: step 4 (921600). Set before ser_open. The 16-byte
+   FIFO still has the vertical-blank gap: 460800 and 921600 can overrun. */
+extern volatile unsigned char ser_fast;
 extern volatile unsigned int ser_rxhead, ser_rxtail;
 extern volatile unsigned int ser_lost;          /* bytes lost: the ring was full */
 extern volatile unsigned int ser_oe;            /* overruns the chip reported */

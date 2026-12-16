@@ -677,6 +677,8 @@ Muted:	.byte $80 + 30
 .segment "LATE"
 
 ; cLeft, cTop, cX, sX (8 bytes from cLeft) across to bank P's WifiBar.
+; A 4-byte copy does not fit in this gap (RBIMG is fixed at $BC00).
+; The 8 bytes land in $47-$4E, still inside the kernel's zero page.
 ; This is the gap before the way back from BASIC (RBIMG at $BC00).
 WifiAt:	ldx #7
 @c:	lda cLeft,x

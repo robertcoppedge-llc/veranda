@@ -26,7 +26,7 @@ Time is from the PUT through the `OK` CRC line. That includes the card reading t
 | Packet write | Each received slice is `FWrite`n as it arrives. ACK every 1,024 bytes. 115200 uses the same 30-step poll as 57600 (`ser_fast` 1). A short packet above 57600 steps one baud rung down. Link ends at `$85FF`. Installed Dev CRC-32 `576e1434`. | Yes. 16 Dec 2026, about 11:30 AM CT. |
 | Bank hold | Up to 4 RAM banks (32 KB; else 16 KB, else 8 KB). ACK while the next 1,024-byte chunk still fits. When it would not, or the file ends, the banks are written, then ACK. 115200 uses the 15-step poll (`ser_fast` 2), the same grid as 230400. Read-back CRC-32 unchanged. Link ends at `$85DA`. Commit `dd74eff`. Installed CRC-32 `4c4a674f`. | Yes. 16 Dec 2026, about 12:13 PM CT. |
 | One XON ahead | Same hold as the row above. While a PUT is open and this packet will not finish the chunk, the file, or the hold, the next XON goes out when the header arrives. Commit `abf6fcf`. Installed CRC-32 `c5488739`. Link ends at `$85BA`. | Yes. 16 Dec 2026, about 12:45 PM CT. 57600 only. |
-| UART receive interrupt | Same receive path. `ser_open` asks for IER `0x05` (received data and line status), as Term does with I on. The VERA line poll stays. | This build. 57600, then 115200. |
+| UART receive interrupt | Same receive path. `ser_open` asks for IER `0x05` (received data and line status), as Term does with I on. The VERA line poll stays. Commit `64379d9`. Installed CRC-32 `ceb826cc`. Link still ends at `$85BA`. | Yes. 16 Dec 2026, about 1:06 PM CT. 57600, 115200, then 230400. |
 
 ## Results
 
@@ -38,6 +38,8 @@ Time is from the PUT through the `OK` CRC line. That includes the card reading t
 | Bank hold, restore | 33.4 s, 1,963 B/s, card CRC matched | | | | | Link left at 57600. File is `/DEV/CONTROL/CTRL64K.BIN` again |
 | One XON ahead, first send | 30.9 s, 2,122 B/s, card CRC matched | not tried | not tried | not tried | not tried | STAT before the send: `baud=57600` |
 | One XON ahead, second send | 30.9 s, 2,121 B/s, card CRC matched | | | | | Link left at 57600. File is `/DEV/CONTROL/CTRL64K.BIN` |
+| UART interrupt, first send | 30.86 s, 2,123 B/s, card CRC matched | 25.81 s, 2,539 B/s, card CRC matched. STAT stayed `baud=115200` | the X16 closed the connection at 2.44 s. STAT afterward: `baud=115200` | not tried | not tried | The 230400 send deleted the file. |
+| UART interrupt, restore | | 25.72 s, 2,548 B/s, card CRC matched | | | | Link left at 115200. File is `/DEV/CONTROL/CTRL64K.BIN` again |
 
 57600 on the packet-write path is about a third of the 5,760 B/s the wire can carry. The bank-hold samples at 57600 (1,975 and 1,963 B/s) sit in that same band. 115200 still closed the link, this time at 3.81 s, and Dev stepped back to 57600, so the faster rungs were not tried. At about 2,000 B/s, 3.81 s is roughly the first 8 KB. A 32 KB hold would not have been written yet. An 8 KB hold (one bank) would be flushing right then.
 
@@ -58,11 +60,13 @@ This build does that inside Dev's own pull, and only while a PUT is open:
 
 Installed about 12:44 PM CT: `VERANDA/APPS/Internet/Veranda Dev.cvt`, 36,891 bytes, CRC-32 `c5488739`. Two sends of `CTRL64K.BIN` at 57600, both 30.9 s and both CRC-matched. 115200 was not tried.
 
-## Next: the UART's receive interrupt (16 Dec 2026)
+## UART receive interrupt, what the board did (16 Dec 2026)
 
-57600 moved from about 1,970 B/s to about 2,120 B/s. The file still finishes at that rate, so the 16-byte FIFO is being emptied often enough there. 115200 has been closing the link: bytes arrive faster than the VERA line poll, and an SD write or a redraw that holds interrupts off overflows the FIFO. The chip can raise its own receive interrupt. Term already does this when its I setting is on: `ser_open`'s third argument `0x05` (IER bits 0 and 2, received data and line status). `SerIrq` already drains the FIFO whenever it runs. The line poll stays, so a missed interrupt is still caught.
+Installed about 1:05 PM CT: `VERANDA/APPS/Internet/Veranda Dev.cvt`, 36,891 bytes, CRC-32 `ceb826cc`. `ser_open` asks for IER `0x05`. The link still ends at `$85BA`. Local check was the link and the pack check. The emulator smoke was not run.
 
-This does not aim at the rest of the 57600 gap. That clock is the packet turn-around, the ACK every 1,024 bytes, and the card read-back. The board check is `CTRL64K.BIN` at 57600 first, then 115200. Stop on the first rung that drops. Kevin's shared card-status interrupt is a different pin and stays open.
+57600 was 30.86 s, 2,123 B/s, the same band as the XON-ahead sends. The interrupt did not move that rung. 115200 finished for the first time: 25.81 s, 2,539 B/s, card CRC matched, and STAT stayed at 115200. A second send at 115200, restoring the file after the next rung failed, was 25.72 s, 2,548 B/s. That is about 400 B/s above 57600, and about a fifth of the 11,520 B/s the wire can carry. 230400 closed the connection at 2.44 s and Dev stepped back to 115200. 460800 and 921600 were not tried. The link was left at 115200, with `/DEV/CONTROL/CTRL64K.BIN` on the card.
+
+The 57600 gap is still the packet turn-around, the ACK every 1,024 bytes, and the card read-back. Kevin's shared card-status interrupt is a different pin and stays open.
 
 ## Other files, not rows on this sheet
 

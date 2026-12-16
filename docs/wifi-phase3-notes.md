@@ -214,5 +214,7 @@ The bank hold left 57600 at about 1,970 B/s. Dev asks for one modem packet and w
 
 ## 10. The UART's receive interrupt (2026-12-16)
 
-`ser_open` is now asked for IER `0x05`, the same bits Veranda Term uses when its I setting is on: received data available and receiver line status. `SerIrq` drains the FIFO on that interrupt as well as on VERA's line poll. 57600 is checked again so the file still finishes, then 115200. The 57600 time is not expected to fall to the wire rate. Kevin's shared card-status interrupt is not this pin. The numbers go in [wifi-speed-reference.md](wifi-speed-reference.md).
+`ser_open` asks for IER `0x05`, the same bits Veranda Term uses when its I setting is on: received data available and receiver line status. `SerIrq` drains the FIFO on that interrupt as well as on VERA's line poll. Installed 16 Dec 2026 about 1:05 PM CT, 36,891 bytes, CRC-32 `ceb826cc`. The link still ends at `$85BA`.
+
+57600 was 30.86 s, 2,123 B/s, the same as the XON-ahead sends. 115200 finished: 25.81 s, 2,539 B/s, card CRC matched, STAT stayed at 115200. The restore send at 115200 was 25.72 s, 2,548 B/s. 230400 closed the connection at 2.44 s and Dev stepped back to 115200. The link was left at 115200. Kevin's shared card-status interrupt is not this pin. The numbers are in [wifi-speed-reference.md](wifi-speed-reference.md).
 

@@ -27,7 +27,7 @@ Time is from the PUT through the `OK` CRC line. That includes the card reading t
 | Bank hold | Up to 4 RAM banks (32 KB; else 16 KB, else 8 KB). ACK while the next 1,024-byte chunk still fits. When it would not, or the file ends, the banks are written, then ACK. 115200 uses the 15-step poll (`ser_fast` 2), the same grid as 230400. Read-back CRC-32 unchanged. Link ends at `$85DA`. Commit `dd74eff`. Installed CRC-32 `4c4a674f`. | Yes. 16 Dec 2026, about 12:13 PM CT. |
 | One XON ahead | Same hold as the row above. While a PUT is open and this packet will not finish the chunk, the file, or the hold, the next XON goes out when the header arrives. Commit `abf6fcf`. Installed CRC-32 `c5488739`. Link ends at `$85BA`. | Yes. 16 Dec 2026, about 12:45 PM CT. 57600 only. |
 | UART receive interrupt | Same receive path. `ser_open` asks for IER `0x05` (received data and line status), as Term does with I on. The VERA line poll stays. Commit `64379d9`. Installed CRC-32 `ceb826cc`. Link still ends at `$85BA`. | Yes. 16 Dec 2026, about 1:06 PM CT. 57600, 115200, then 230400. |
-| Receive pump | Same interrupt and one XON ahead. During a PUT, Dev keeps reading the UART instead of returning to the kernel, so the next XON goes out while this packet's payload is still arriving. The rate line is not drawn during the PUT. Transmit buffer 940 bytes. Link ends at `$85E6`. | This build. 57600, then 115200. 230400 only if 115200 finishes. |
+| Receive pump | Same interrupt and one XON ahead. During a PUT, Dev keeps reading the UART instead of returning to the kernel, so the next XON goes out while this packet's payload is still arriving. The rate line is not drawn during the PUT. Transmit buffer 940 bytes. Link ends at `$85E6`. Commit `91a74ac`. Installed CRC-32 `f4f0da42`. | Yes. 16 Dec 2026, about 1:36 PM CT. 57600 and 115200. The 230400 step did not come back. |
 
 ## Results
 
@@ -41,6 +41,7 @@ Time is from the PUT through the `OK` CRC line. That includes the card reading t
 | One XON ahead, second send | 30.9 s, 2,121 B/s, card CRC matched | | | | | Link left at 57600. File is `/DEV/CONTROL/CTRL64K.BIN` |
 | UART interrupt, first send | 30.86 s, 2,123 B/s, card CRC matched | 25.81 s, 2,539 B/s, card CRC matched. STAT stayed `baud=115200` | the X16 closed the connection at 2.44 s. STAT afterward: `baud=115200` | not tried | not tried | The 230400 send deleted the file. |
 | UART interrupt, restore | | 25.72 s, 2,548 B/s, card CRC matched | | | | Link left at 115200. File is `/DEV/CONTROL/CTRL64K.BIN` again |
+| Receive pump | 30.7 s, 2,133 B/s, card CRC matched | 25.5 s, 2,573 B/s, card CRC matched. STAT stayed `baud=115200` | STEP toward 230400 did not answer again. Port 6464 accepts and closes with no bytes | not tried | not tried | Last STAT before that STEP: `baud=115200`. The file had just CRC-matched |
 
 57600 on the packet-write path is about a third of the 5,760 B/s the wire can carry. The bank-hold samples at 57600 (1,975 and 1,963 B/s) sit in that same band. 115200 still closed the link, this time at 3.81 s, and Dev stepped back to 57600, so the faster rungs were not tried. At about 2,000 B/s, 3.81 s is roughly the first 8 KB. A 32 KB hold would not have been written yet. An 8 KB hold (one bank) would be flushing right then.
 
@@ -69,11 +70,13 @@ Installed about 1:05 PM CT: `VERANDA/APPS/Internet/Veranda Dev.cvt`, 36,891 byte
 
 The 57600 gap is still the packet turn-around, the ACK every 1,024 bytes, and the card read-back. Kevin's shared card-status interrupt is a different pin and stays open.
 
-## Receive pump (16 Dec 2026)
+## Receive pump, what the board did (16 Dec 2026)
 
-One XON ahead is sent when the header is parsed. The parser runs from the main loop, and a tour of that loop is long enough that a 254-byte packet at 115200 is already in the ring. The XON then starts the next packet only after this one has finished on the wire, which is the same gap as asking after the packet. 115200 finished at about 2,540 B/s against 11,520 B/s on the wire. 57600 stayed at about 2,120 B/s.
+Installed about 1:35 PM CT: `VERANDA/APPS/Internet/Veranda Dev.cvt`, 37,145 bytes, CRC-32 `f4f0da42`. Link ends at `$85E6`. Local check was the link and the pack check. The emulator smoke was not run.
 
-This build stays in the receive loop for up to half a second at a time while a PUT is open. The next XON can go out after the header, with the payload still arriving, which is the overlap `net_ahead_on()` measured in the emulator. The rate rectangle is not drawn during the PUT. The card write and the ACK still wait for a gap with no packet in flight. The board check is `CTRL64K.BIN` at 57600, then 115200, and 230400 only if 115200 finishes.
+57600 was 30.7 s, 2,133 B/s. 115200 was 25.5 s, 2,573 B/s. Both matched the card CRC. Those sit on the UART-interrupt samples (30.86 s and 25.8 s). Staying in the receive loop did not move the file. The gap is not the tour of the kernel between packets.
+
+The next STEP, toward 230400, did not come back. For the minute after it, and again after that, TCP to port 6464 connects and closes with no bytes, so there is no STAT and no restored file from here. The last STAT before that STEP was `baud=115200`, and the control file had just been checked. A reset of the X16 is what brings Dev back to the modem. 460800 and 921600 were not tried.
 
 ## Other files, not rows on this sheet
 

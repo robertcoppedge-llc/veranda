@@ -2,7 +2,7 @@
 
 16 Dec 2026, America/Chicago. This is the sheet later runs add a row to. Same file every time, so a faster or slower number is the transfer, not a different payload.
 
-The bank-hold Dev (pull request #11, squash commit `dd74eff`) has no board result. It was merged at 11:57 AM CT and was not installed on the X16.
+The bank-hold Dev (pull request #11, squash commit `dd74eff`) was installed at about 12:12 PM CT on 16 Dec 2026: `VERANDA/APPS/Internet/Veranda Dev.cvt`, 36,637 bytes, CRC-32 `4c4a674f`. The control file was sent again right after that.
 
 ## The file
 
@@ -24,7 +24,7 @@ Time is from the PUT through the `OK` CRC line. That includes the card reading t
 | Phase | What the X16 did | On the board with this file |
 | --- | --- | --- |
 | Packet write | Each received slice is `FWrite`n as it arrives. ACK every 1,024 bytes. 115200 uses the same 30-step poll as 57600 (`ser_fast` 1). A short packet above 57600 steps one baud rung down. Link ends at `$85FF`. Installed Dev CRC-32 `576e1434`. | Yes. 16 Dec 2026, about 11:30 AM CT. |
-| Bank hold | Up to 4 RAM banks (32 KB; else 16 KB, else 8 KB). ACK while the next 1,024-byte chunk still fits. When it would not, or the file ends, the banks are written, then ACK. 115200 uses the 15-step poll (`ser_fast` 2), the same grid as 230400. Read-back CRC-32 unchanged. Link ends at `$85DA`. Commit `dd74eff`. | No. Not installed. |
+| Bank hold | Up to 4 RAM banks (32 KB; else 16 KB, else 8 KB). ACK while the next 1,024-byte chunk still fits. When it would not, or the file ends, the banks are written, then ACK. 115200 uses the 15-step poll (`ser_fast` 2), the same grid as 230400. Read-back CRC-32 unchanged. Link ends at `$85DA`. Commit `dd74eff`. Installed CRC-32 `4c4a674f`. | Yes. 16 Dec 2026, about 12:13 PM CT. |
 
 ## Results
 
@@ -32,9 +32,10 @@ Time is from the PUT through the `OK` CRC line. That includes the card reading t
 | --- | --- | --- | --- | --- | --- | --- |
 | Packet write, first send | 33.27 s, 1,970 B/s, card CRC matched | STAT said `baud=115200`, then the X16 closed the connection at 8.78 s. STAT afterward: `baud=57600` | not tried | not tried | not tried | The failed send deleted the file. The script's fetch then got `ERR no such file`. |
 | Packet write, restore | 33.2 s, 1,976 B/s, card CRC matched. Fetch of all 65,536 bytes matched the laptop copy | | | | | Link left at 57600 |
-| Bank hold | no run | no run | no run | no run | no run | Build is on `main` (`dd74eff`). The card still has the packet-write Dev until this build is installed |
+| Bank hold, first send | 33.17 s, 1,975 B/s, card CRC matched | STAT said `baud=115200`, then the X16 closed the connection at 3.81 s. STAT afterward: `baud=57600` | not tried | not tried | not tried | The failed send deleted the file. The script's fetch then got `ERR no such file`. |
+| Bank hold, restore | 33.4 s, 1,963 B/s, card CRC matched | | | | | Link left at 57600. File is `/DEV/CONTROL/CTRL64K.BIN` again |
 
-57600 on the packet-write path is about a third of the 5,760 B/s the wire can carry. Both 57600 samples landed within a second of each other.
+57600 on the packet-write path is about a third of the 5,760 B/s the wire can carry. The bank-hold samples at 57600 (1,975 and 1,963 B/s) sit in that same band. 115200 still closed the link, this time at 3.81 s, and Dev stepped back to 57600, so the faster rungs were not tried. At about 2,000 B/s, 3.81 s is roughly the first 8 KB. A 32 KB hold would not have been written yet. An 8 KB hold (one bank) would be flushing right then.
 
 ## Other files, not rows on this sheet
 

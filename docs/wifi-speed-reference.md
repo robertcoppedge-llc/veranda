@@ -167,7 +167,9 @@ Zimodem is the program on the card's ESP32. It is not in the X16 ROM. The ROM bu
 
 A from-scratch transfer still needs a program on the ESP32, because the 6502 cannot join the network by itself. That program can be a pipe: it holds the TCP socket and writes a long framed stream to the UART, and it resends a span until the X16 accepts it. The X16 side is `vrser` plus a length and a CRC. That is the shape that can leave the one-packet loop behind. A TCP stack on the 6502 is the same idea with the endpoint moved, and the ROM does not contain one. Espressif's AT firmware is another program for the same ESP. It is command mode plus a transparent mode, the same shape as Zimodem, and it is not in the ROM either.
 
-Reflashing the card replaces the firmware Term, Update, FTP, Gopher, Gemini, and the rest of Veranda already speak. A pipe used only while Dev is transferring, with Zimodem restored after, is the contained version of that start. A permanent replacement strands those programs.
+Reflashing the card replaces the firmware Term, Update, FTP, Gopher, Gemini, and the rest of Veranda already speak. A pipe used only while Dev is transferring, with Zimodem restored after, is the contained version of that start.
+
+The SD card that came with the X16, copied at `D:\Vintage\x16-sd-original`, has one serial utility: `APPS\ROMTERM.PRG` (9,612 bytes, version 1.23, 2024). It is a terminal for the expansion UART. Its screen offers baud from 50 to 921600, echo, a port at `$9Fxx`, flow off or RTS/CTS or XON/XOFF, and ANSI, ASCII, or CBM. Nothing on that card contains telnet, Zimodem, or ESP32. `SYSTEM\ROM-UPDATE\ROM.BIN` is the factory ROM and has no terminal and no UART strings. ROMTERM can type at a modem that is already installed. It does not open a TCP connection of its own. A permanent replacement strands those programs.
 
 ## Where this stands (16 Dec 2026, evening)
 

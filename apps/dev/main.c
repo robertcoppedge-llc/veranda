@@ -61,8 +61,10 @@
    bytes at most (Veranda's shell's limit beside the kept Veranda).
 
    The modem: Zimodem's command mode as Veranda Term's tcp.c drives it on
-   the real card (ATE0V1X1Q0&M&D, ATS40=254S45=0, ATF3: one XON, one
-   packet "[ id size crc8 ]", ATT<n> to send). After a PUT's GO has been
+   the real card (ATE0V1X1Q0&M&D, ATS40=254S45=4, ATF3: one XON, one
+   packet "[ id size crc8 ]", ATT<n> to send). The link opens at 115200.
+   A damaged packet is asked for again with ATL (the last one the modem
+   still holds) before the session is dropped. After a PUT's GO has been
    answered, AT&K0 turns flow control off. On the X16 build that leaves
    the packet flag set, so the body follows packet after packet with no
    XON. ATF3 is sent again before the card is read back. ATF0 is RTS/CTS
@@ -179,14 +181,14 @@ static void cfg_load(void)
 static struct vrwin win = { 6, 4, 68, 52, 0, 2, VW_CLOSE | VW_FRAME | VW_SHADOW };
 static unsigned int left, right, top, bottom;
 static char ip[16], msg[80];
-#define NLOG 3          /* SINK's code is in this bank; nine lines no longer fit beside it */
+#define NLOG 1          /* the resend sits in this bank; one line still shows the listen */
 #pragma bss-name (push, "OVL1BSS")
 static char logl[NLOG][64];     /* the window's log: the overlay stays mapped (LoadOverlay), and main RAM is full */
-static char link_l[56];        /* "921600 baud, in N B/s  overruns N" */
 static unsigned long link_bps, link_bytes;
 static unsigned int link_b100, link_t0, link_oe, link_fail;
 static unsigned char link_arm, sweep_pending, step_pending, slow_pending;
 #pragma bss-name (pop)
+static char link_l[56];        /* "921600 baud, in N B/s  overruns N" */
 static unsigned char nlog;
 enum { E_NONE, E_LAPTOP };
 static unsigned char entry;
@@ -314,8 +316,8 @@ static void say(const char *s)
 }
 
 /*---------------------------------------------------------------- CRCs */
-#pragma bss-name (push, "OVL1BSS")           /* tick() and call_ovl have this bank in; main RAM stops at $85FF */
 static unsigned long crc32t[16];          /* a nibble at a time: 64 bytes, not 1 KB */
+#pragma bss-name (push, "OVL1BSS")           /* tick() and call_ovl have this bank in; main RAM stops at $85FF */
 static unsigned char crc8t[256];
 #pragma bss-name (pop)
 static void crc_init(void)
@@ -361,7 +363,7 @@ static void hex32(unsigned long v, char *o)
 enum { M_OFF, M_SYNC, M_RUN, M_GONE };
 enum { OP_NONE, OP_CMD, OP_SEND, OP_PULL };
 static unsigned char mst, bank, uart, op, sreply;
-static char q[8][40];
+static char q[6][28];          /* AT commands are short; six cover the listen setup */
 static unsigned char qn, qi;
 static unsigned int t0;
 static unsigned char rx[64];
@@ -369,6 +371,7 @@ static char nl[64];
 static unsigned char nlen;
 static unsigned char pst, pcrc;         /* a packet's payload coming */
 static unsigned int pid, pwant, plen;
+static unsigned char rtry, qpull;       /* ATL tries for this packet; the next command is a pull, not an OK */
 static unsigned char stage[256];
 static unsigned int cid, pend_cid;      /* the session's channel; the one being checked */
 static char peer[16];
@@ -382,7 +385,7 @@ static unsigned char nwait;
 static unsigned long shot_left;         /* bytes of VRAM still to send (0: none) */
 static unsigned char fh;                /* the file being received */
 static unsigned char vh, gh, lst;       /* the file read back from the card (verifying); FETCH: the file being read; LIST: a listing is open */
-static unsigned char txbuf[296];           /* a shot's 256-byte read still fits; SINK stays under the stack at $8600 */
+static unsigned char txbuf[272];           /* a 256-byte read still fits; the resend kept the queue short */
 static unsigned int txh, txt, sendn;
 
 static void sendstr(const char *s)
@@ -393,7 +396,7 @@ static void sendstr(const char *s)
 
 static void add(const char *s)
 {
-    if (qn < 8)
+    if (qn < 6)
         strcpy(q[qn++], s);
 }
 
@@ -488,6 +491,9 @@ static void header(void)
     }
 }
 
+static void pkt_bad(void);
+static unsigned char pkt_short(void);
+
 static void packet(void)
 {
     unsigned char c = 0;
@@ -496,10 +502,10 @@ static void packet(void)
     for (i = 0; i < plen; ++i)
         c = crc8t[c ^ stage[i]];
     if (c != pcrc) {
-        event("A packet failed its CRC-8: the session is dropped.");
-        hang_after = 1;
+        pkt_bad();
         return;
     }
+    rtry = 0;
     if (!session || pid != cid)
         return;
     put_bytes();
@@ -581,8 +587,10 @@ static void step(void)
         return;
     }
     if (pst) {                          /* a packet's bytes stopped short (lost on the way): nothing would ever end it, and no */
-        if ((unsigned int)(ser_frames - tb) > 120) {      /* XON goes out meanwhile, so the modem and this program would wait for each other */
+        if ((unsigned int)(ser_frames - tb) > ((fh || sink) ? 30 : 120)) { /* a transfer asks ATL before giving up */
             pst = 0;
+            if ((fh || sink) && pkt_short())
+                return;
             if (session) {
                 hang_after = 1;
                 if (link_b100 > 576)    /* one rung slower, once this session has hung up */
@@ -618,7 +626,8 @@ static void step(void)
         c = q[qi++];
         sendstr(c);
         ser_byte(13);
-        op = OP_CMD;
+        op = qpull ? OP_PULL : OP_CMD;  /* ATL answers with the packet, not OK */
+        qpull = 0;
         t0 = ser_frames;
         return;
     }
@@ -838,6 +847,7 @@ static void session_start(void)
     session = 1;
     stream = 0;
     sink = 0;
+    rtry = 0;
     authed = 0;
     cid = pend_cid;
     pend_cid = 0;
@@ -1934,6 +1944,8 @@ again:
         if (c == 1) {
             mst = M_RUN;
             add("ATE0V1X1Q0&M&D");
+            link_b100 = 1152;           /* ser_sync was asked for 115200 */
+            ser_fast = 2;
             add("ATS40=254S45=0S0=1S41=0");
             add("ATF3");
             add("ATH");
@@ -2031,7 +2043,7 @@ static void modem_start(void)
         return;
     }
     mst = M_SYNC;
-    ser_sync(SER_X14, 576);
+    ser_sync(SER_X14, 1152);            /* 115200: the rate the flow-off runs finished at */
 }
 
 static void modem_stop(unsigned char reset)
@@ -2103,6 +2115,44 @@ static void do_run(void)
 #pragma code-name (push, "OVERLAY1")
 #pragma rodata-name (push, "OVL1RO")
 
+static const char badcrc[] = "A packet failed its CRC-8: the session is dropped.";
+
+/* ATL resends the modem's last packet. Sent as a pull: the answer is the packet, not OK.
+   Only when the receive ring is empty, so that packet is still the one the modem holds. */
+static void ask_atl(void)
+{
+    char b[8];
+    b[0] = 'A';
+    b[1] = 'T';
+    b[2] = 'L';
+    utoa(cid, b + 3, 10);
+    add(b);
+    qpull = 1;
+}
+
+static void pkt_bad(void)
+{
+    if ((fh || sink) && rtry < 3 && ser_rxhead == ser_rxtail) {
+        rtry++;
+        ask_atl();
+        return;
+    }
+    event(badcrc);
+    hang_after = 1;
+    if (link_b100 > 576)
+        slow_pending = 1;
+}
+
+/* 1: ATL is on its way and the session stays up */
+static unsigned char pkt_short(void)
+{
+    if (rtry >= 3 || ser_rxhead != ser_rxtail)
+        return 0;
+    rtry++;
+    ask_atl();
+    return 1;
+}
+
 /* named consts: a string literal in here still lands in main RODATA */
 static const char k_not[] = "The modem is not up yet.";
 static const char k_wait[] = "Wait until the push finishes, then change the speed.";
@@ -2129,7 +2179,7 @@ static void apply_rate(unsigned int b100)
 
 static void link_init(void)
 {
-    link_b100 = 576;                    /* 57600 until a faster rate answers */
+    link_b100 = 1152;                   /* 115200, the rate Dev opens at */
     link_bps = 0;
     link_bytes = 0;
     link_oe = 0;

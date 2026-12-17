@@ -171,6 +171,10 @@ Reflashing the card replaces the firmware Term, Update, FTP, Gopher, Gemini, and
 
 The SD card that came with the X16, copied at `D:\Vintage\x16-sd-original`, has one serial utility: `APPS\ROMTERM.PRG` (9,612 bytes, version 1.23, 2024). It is a terminal for the expansion UART. Its screen offers baud from 50 to 921600, echo, a port at `$9Fxx`, flow off or RTS/CTS or XON/XOFF, and ANSI, ASCII, or CBM. Nothing on that card contains telnet, Zimodem, or ESP32. `SYSTEM\ROM-UPDATE\ROM.BIN` is the factory ROM and has no terminal and no UART strings. ROMTERM can type at a modem that is already installed. It does not open a TCP connection of its own. A permanent replacement strands those programs.
 
+## 115200, and asking for a bad packet again (16 Dec 2026, night)
+
+Dev opens the link at 115200 (`ser_sync` asked for 1152). Flow off is unchanged: `AT&K0` after GO, `ATF3` before the read-back. A packet that fails its CRC-8, or that stops short during a PUT or a SINK while the receive ring is empty, is asked for again with `ATL`, up to three times. That command is a pull: the modem sends the packet, not `OK`. The file stays open. After three misses, or when later bytes are already waiting in the ring, the session drops and `x16push` sends the file again. PUT still writes the card and reads it back. The on-screen log is one line. Main RAM ends at `$85CC` (51 bytes under the stack). Overlay 1 ends at `$BFD3`. Built, not installed yet: 38,415 bytes, CRC-32 `0ac2b102`.
+
 ## Where this stands (16 Dec 2026, evening)
 
 The Dev on the card is the SINK build: `VERANDA/APPS/Internet/Veranda Dev.cvt`, 37,907 bytes, CRC-32 `a4c3dbbb`. The link was left at 115200. Dev was answering. The on-screen log shows 3 lines. PUT still writes the card. `/DEV/CONTROL/CTRL64K.BIN` is the control file from the earlier flow-off run, CRC-32 `0b073b6e`.

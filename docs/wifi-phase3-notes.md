@@ -250,3 +250,11 @@ Installed 16 Dec 2026 about 5:16 PM CT, 37,907 bytes, CRC-32 `a4c3dbbb`. 57600 w
 
 Next to the flow-off PUTs (30.43 s and 25.36 s), the card was about 8 s at 57600 and about 1.7 s at 115200. With the card gone, 115200 was slower than 57600. The packet loop is already about 22 s. A tighter card copy is the smaller slice. A transparent stream (`ATO` or `ATD` with no number after GO, one escape at the end, no ACK every 1,024 bytes) is what can move the 22 s. A Zimodem change that sends more than one packet per loop is the other route. `ATS40` is already 254. The sheet is [wifi-speed-reference.md](wifi-speed-reference.md).
 
+## 17. Overlap, the keeper, and TCP (2026-12-16)
+
+Writing the 32 KB hold while the next bytes arrive can hide the card time behind the receive. The `SINK` times are the floor: 22.52 s at 57600 and 23.62 s at 115200. The card's share of a stored PUT is about 8 s and about 1.7 s, writes and read-back together. Overlap covers the writes. The read-back still ends the file unless the next file's receive covers it. `FWrite` has to leave the UART interrupt running. The 16C550 holds 16 bytes, and a card stall with the next packet already coming has dropped sessions on this board.
+
+Flow off is the fastest run that stored the file and stayed up: 30.43 s at 57600 and 25.36 s at 115200, card CRC matched, fetch matched, link left at 115200. `SINK` was faster and stores nothing. The receive pump stored the file at 30.7 s and 25.5 s. The packet write and the bank hold finished at 57600, and 115200 closed the link. `ATF0` before `ATA` took the listener down.
+
+The laptop is already on TCP. `x16push` connects to port 6464, and Zimodem's read of that socket is the acknowledgement the laptop retires. The X16 sees UART packets after that. A byte lost on the UART is the X16's to repair. Zimodem keeps the last few packets and `ATL` sends one again. Dev hangs up on a CRC-8 miss or a short packet, deletes the partial file, and `x16push` sends the whole file again. `ATL`, or a PUT that resumes from the last 1,024-byte ACK, finishes a damaged run and leaves the 22 s in place. A TCP stack on the 6502 would do that recovery with the X16 as the endpoint, which needs the ESP to bridge IP, and the bytes would still cross this UART one packet per modem pass. The sheet is [wifi-speed-reference.md](wifi-speed-reference.md).
+

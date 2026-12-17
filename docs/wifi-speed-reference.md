@@ -141,6 +141,26 @@ Installed over Wi-Fi about 5:16 PM CT, then Dev opened again: `VERANDA/APPS/Inte
 
 Set next to the flow-off times (30.43 s and 25.36 s), the card was about 8 s of the 57600 PUT and about 1.7 s of the 115200 PUT. With that work gone, 115200 was slower than 57600. The wire at 57600 is about 11 s, so about 11 s of the 22.52 s is the packet loop. The wire at 115200 is about 6 s, and the same loop still fills the other 18 s. Doubling the baud did not shorten the transfer once the card was out of it.
 
+## Writing while the next bytes arrive (16 Dec 2026, evening)
+
+The hold already caches up to 32 KB and writes that cache before the ACK, so the laptop waits out the card. Writing that cache while the next bytes arrive would hide the card time behind the receive. The `SINK` times are the floor for that idea: 22.52 s at 57600 and 23.62 s at 115200. The card's share of a stored PUT is about 8 s at 57600 and about 1.7 s at 115200, and that share is the writes plus the read-back together. Overlap can cover the writes. The read-back still sits at the end of the file unless the next file's receive covers it. A perfect overlap lands on the `SINK` times.
+
+There is one CPU. `FWrite` can run while the next packet is in flight when the UART interrupt keeps taking bytes. The 16C550 holds 16 bytes. A card stall with the next packet already coming has dropped sessions on this board, which is why an early XON was taken out of Update, FTP, Gemini, and Gopher. At 115200 there is about 1.7 s to hide. At 57600 there is about 8 s, and the result still meets the 22.5 s floor.
+
+## What finished, and what was fastest (16 Dec 2026)
+
+Flow off is the fastest run that stored the file and stayed up. 57600 was 30.43 s, 2,153 B/s. 115200 was 25.36 s, 2,584 B/s. Both matched the card CRC. A fetch of all 65,536 bytes matched. The link stayed at 115200.
+
+`SINK` was faster, 22.52 s and 23.62 s, and the memory CRC matched. It stores nothing. The receive pump stored the file at 30.7 s and 25.5 s, and both rates finished. The packet write and the bank hold finished at 57600, and 115200 closed the link. The raw `ATF0` build greeted once and then the listener died.
+
+## The laptop is already on TCP (16 Dec 2026)
+
+`x16push` opens a TCP connection to port 6464. Zimodem answers it and reads the socket. That read is the acknowledgement the laptop's TCP stack retires. The X16 then sees UART packets, `[ id size crc8 ]` and up to 254 bytes, one packet each pass of `sendNextPacket`. A byte lost on that UART has already been retired by the laptop. The laptop's TCP has nothing left to send again.
+
+Zimodem keeps the last few packets. `ATL` sends one of them again (`reSendLastPacket`). Dev does not send `ATL`. A CRC-8 miss, or a packet that comes up short, hangs the session up. The partial file is deleted, and `x16push` sends the whole file again, three tries. On the Star Trek tree, two names failed once and the retry worked. That is a whole-file restart. `ATL` for the packet the modem still holds would finish a bad packet in place. The window is a few packets. The control-file runs that finished did not lose one. They paid one modem loop per packet. A resend lets a damaged run complete. The 22 s stays where it is.
+
+A TCP stack on the X16 would make the 6502 the endpoint, so its ACK would be the one that retires the bytes. The ESP would bridge IP, PPP or SLIP or the same idea, instead of terminating the socket the way Zimodem does now. The stack has to fit beside a link that already ends at `$85F1`. The bytes would still cross the same UART. That recovers a lost UART byte the way TCP does. The one-packet loop stays the speed ceiling unless the modem also stops framing a single 254-byte packet per pass. The smaller recovery already in reach is `ATL` for a bad packet, or a PUT that resumes from the last 1,024-byte ACK instead of deleting the file.
+
 ## Where this stands (16 Dec 2026, evening)
 
 The Dev on the card is the SINK build: `VERANDA/APPS/Internet/Veranda Dev.cvt`, 37,907 bytes, CRC-32 `a4c3dbbb`. The link was left at 115200. Dev was answering. The on-screen log shows 3 lines. PUT still writes the card. `/DEV/CONTROL/CTRL64K.BIN` is the control file from the earlier flow-off run, CRC-32 `0b073b6e`.
@@ -152,8 +172,9 @@ A rewrite of Dev against this same command mode would keep that ceiling. 230400 
 What can still move the time:
 
 1. Transparent stream for the body only. After GO has been answered, `ATO` (or `ATD` with no number) switches the open connection out of packet mode. Dev counts raw bytes and escapes back to command mode once, at the end. The laptop has to send the body without an ACK every 1,024 bytes, because each `+++` spends the modem's guard pause. The hold is 32 KB, so a 64 KB file flushes the card once in the middle. If that write falls behind the UART, bytes drop. The control file contains `+` (byte `0x2B`); a continuous stream does not meet the guard silence around `+++`, which is what keeps those bytes from escaping the modem. The listener stays `ATF3`. `ATF0` stays unused: on this firmware it is RTS/CTS, and sending it before `ATA` is what took the listener down. This is the try that can move the 22 s. SINK already shows that 22 s is still there with the card gone.
-2. A tighter card copy. That is the 8 s at 57600 and the 1.7 s at 115200 that SINK removed from the flow-off PUTs. It does not get 115200 near the 6 s of wire.
+2. Write the hold while the next bytes arrive. That can hide the card's share, about 8 s at 57600 and about 1.7 s at 115200, and a perfect overlap lands on the SINK times. The read-back still sits at the end of the file. The UART interrupt has to keep up during `FWrite`, and a card stall with the next packet already coming has dropped sessions here before.
 3. A Zimodem change that sends more than one packet per loop pass, or drains the socket in one pass. `ATS40` is already 254, and 255 is the firmware's ceiling, so fewer packets is a firmware change too.
+4. `ATL` when a packet's CRC-8 fails or the packet comes up short, or a PUT that resumes from the last 1,024-byte ACK. Zimodem still holds the last few packets. Dev hangs up instead. This finishes a damaged run. It leaves the 22 s in place. A TCP stack on the X16 would recover a lost UART byte the same way, after the ESP bridges IP instead of terminating the socket, and it has the same speed ceiling.
 
 Copies kept on this PC: the raw-body cvt at `C:\Users\rober\AppData\Local\Temp\Veranda-Dev-raw-36180159.cvt` (37,653 bytes, CRC-32 `36180159`), and the XON-burst cvt at `C:\Users\rober\AppData\Local\Temp\Veranda-Dev-burst-3b349e2c.cvt` (37,399 bytes, CRC-32 `3b349e2c`).
 

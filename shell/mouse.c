@@ -101,8 +101,9 @@ void look3_menus(void *bar)
 static const unsigned char keys[] = {
     KEY_F1, 0, 0x85,                    /* Veranda: Help (V510: item 5) */
     KEY_F4, 4, 0x86,                    /* (V380) Veranda: Shut down (Alt F4) */
-    'o' - 96, 2, 0x90, 'd' - 96, 2, 0x91, KEY_DELETE, 0, 0x93, 8, 2, 0x93,
-    'i' - 96, 2, 0x94, 'p' - 96, 2, 0x99, 'f' - 96, 2, 0x9A,
+    /* (File > New folder is item 1: the items after it moved down one) */
+    'o' - 96, 2, 0x90, 'd' - 96, 2, 0x92, KEY_DELETE, 0, 0x94, 8, 2, 0x94,
+    'i' - 96, 2, 0x95, 'p' - 96, 2, 0x9A, 'f' - 96, 2, 0x9B,
     'r' - 96, 2, 0xA6, KEY_UP, 2 | KEYM_ARROW, 0xA7,
     'n' - 96, 2, 0xB1, 'w' - 96, 2, 0xB2,
     KEY_HOME, 0, 0xC0, KEY_TAB, 0, 0xC1, KEY_TAB, 1, 0xC2, KEY_ESC, 0, 0xC3,

@@ -17,7 +17,8 @@
 #    - kernel: the kernel's start screen at 640 x 480: 9 columns; the
 #      same picture as the text phase but for the bar (the change from
 #      text to bitmap does not show)
-#    - mid, full: the shell's start: 27, then 32 columns
+#    - mid, full: the shell's start: 28 (the loader's bar after the shell's
+#      records 22 and 23, the .PRG.WRAP overlays; 27 before them), then 32 columns
 #    - desk: the desktop after it (a script's end): the theme's palette,
 #      splash 0, SHELL STARTED; its picture
 #    - user (V626): a user's settings (another paper, the theme, a
@@ -92,7 +93,7 @@ run kernel "$OUT/kK" -
 $PY tests/check_start.py bitmap "$D/dump.bin" 9 "$OUT/kernel.png" || fail "kernel"
 $PY tests/check_start.py same "$OUT/text.png" "$OUT/kernel.png" || fail "the text phase and the bitmap"
 run mid build mid
-$PY tests/check_start.py bitmap "$D/dump.bin" 27 "$OUT/mid.png" || fail "mid"
+$PY tests/check_start.py bitmap "$D/dump.bin" 28 "$OUT/mid.png" || fail "mid"
 grep -a -q "SHELL STARTED" "$D/console.txt" || fail "mid: the shell did not start"
 run full build full
 $PY tests/check_start.py bitmap "$D/dump.bin" 32 "$OUT/full.png" || fail "full"

@@ -114,7 +114,7 @@ extern unsigned char front;             /* the window in front ($FF: none) */
 extern unsigned char bIcons;            /* the GEOS icons: window w's at w * 4096 */
 extern unsigned char bDesk;             /* the pinned applications' icons; at 1024 their tiles */
 extern unsigned char bTiles;            /* the applications' own tiles: window w's at w * 4096 */
-extern unsigned char bWin, bView, bDir, bFiles, bPrint, bMouse, bOps, bChrome, bBars, bTile, bWall, bDock, bLook3, bIc2, bPrg, bMenu, bWifi, bSm2;   /* the overlays' banks */
+extern unsigned char bWin, bView, bDir, bFiles, bPrint, bMouse, bOps, bChrome, bBars, bTile, bWall, bDock, bLook3, bIc2, bPrg, bMenu, bWifi, bSm2, bWrap, bLookW;   /* the overlays' banks */
 void cstack_note(void);                          /* the C stack's deepest, on the console */
 extern unsigned char tileBuf[132];      /* a tile or a glyph as BitmapUp takes it */
 extern unsigned char pinTile[MAXPINS];  /* the pins' tiles (TL_*) */
@@ -124,6 +124,7 @@ extern unsigned char pic[64];           /* an icon copied out */
 extern char cardName[18];               /* the card's name (the listing's header) */
 extern unsigned long cardFree;          /* bytes free on the card */
 extern unsigned char deskPat;           /* the desktop's pattern (0-7) */
+extern char wrapDisp[25];                  /* wrap.c: the sidecar's display name */
 extern char tmp[NAMELEN + 24];
 extern char str[NAMELEN + 24];
 extern char msg[160];
@@ -186,6 +187,29 @@ void prg_pin_start(unsigned char p);              /* wifiicon.c: start pin p */
 void prg_cold_arm(const char *dir);               /* wifiicon.c: return AUTOBOOT for a cold start */
 void prg_cold_back(void);                         /* wifiicon.c: put the folder's AUTOBOOT back */
 void prg_wrap(void);                              /* wifiicon.c: append the Run name onto msg */
+unsigned char wrap_load(const char *name);        /* wrap.c: 1 if <name>.WRAP is a valid #VERANDA-WRAP 1 */
+const char *wrap_title(const char *name);         /* wrap.c: name= or the file name */
+unsigned char wrap_windowed(const char *name);    /* wrap.c: mode=windowed (v1 still launches full-screen) */
+unsigned char wrap_icon(const char *name, unsigned char small);  /* wrap.c: packed icon into buf */
+void wrap_forget(void);                           /* wrap.c: drop the last sidecar cache */
+unsigned char wrap_have_icon(const char *dir, const char *name, unsigned char small);  /* wrap.c: ChDir and pack */
+unsigned char wrap_pin(unsigned char i);          /* wrap.c: 1 if pin i is a present PRG, dock key set */
+unsigned char wrap_holds(const char *n, const char *f);  /* wrap.c: name n holds f, case ignored */
+unsigned char wrap_slot(unsigned char w, unsigned char i);  /* lookwrap.c */
+unsigned char wrap_sm(unsigned char w);
+unsigned char wrap_smdraw(unsigned char cx, unsigned int y, unsigned char ink);
+void wrap_smreset(void);
+void wrap_prompt(const char *name, char *line3);
+void ic3_keyput(unsigned char s, const char *k);
+void ic3_keyget(unsigned char s);
+void ic3_keyff(unsigned char s);
+unsigned char ic3_keyeq(unsigned char s, const char *k);
+unsigned char ic3_find(const char *k);
+unsigned char ic3_loadk(const char *k);
+unsigned int ic3_alloc4(void);
+void ic3_put4(unsigned int t);
+void ic3_map(unsigned char x, unsigned char y, unsigned char lo, unsigned char hi);
+unsigned char ic3_noev(void);
 void prg_log(void);                               /* prg.c: (gates) the windows the shell kept, logged */
 unsigned char ic3_ext(unsigned char w, unsigned char kind);  /* prg.c: a plain file's icon by its extension (V207) */
 unsigned int ic3_lib(const char *k);              /* prg.c: key k in the colour icons' library: its offset, its bank in k3buf[12] (V207) */
@@ -350,6 +374,7 @@ unsigned char look3_key(void);                    /* (V146) a key's menu item: $
 void ic3_reset(unsigned char on);                 /* (V133) the colour icons' cache: tile mode (again) */
 void ic3_pal(void);                               /* their palette rows (after gui_pal) */
 void ic3_plain(unsigned char bank);               /* the plain desktop's tiles and map (wall.c) */
+void ic3_setdock(unsigned char i);                /* look3.c: dock slot i has a class key */
 unsigned char ic3_file(unsigned char w, unsigned char n, const char *name);  /* a GEOS file listed (1: read
                                                      its own icon, V165); w 2: the dock's program n (V152; n $FF: none yet) */
 typedef void (*FIC3)(unsigned char, unsigned char, const char *);
@@ -394,7 +419,7 @@ void wall_fill(unsigned int l, unsigned int t, unsigned int r, unsigned int b);
 void wall_flush(void);                            /* the colours of what wall_fill drew */
 void wall_shot(void);                             /* the gates: the screen to SHOT.BMP, the end */
 void test_hook(void);                             /* dir.c: SHELL.TST (the gates) */
-extern unsigned char script[2048], *part, tstep;
+extern unsigned char script[1536], *part, tstep;
 extern unsigned char play_shot;                   /* (play.s) */
 void play_done(void);
 /* wallmap.s (resident): the picture's tiles and map entries to VERA */

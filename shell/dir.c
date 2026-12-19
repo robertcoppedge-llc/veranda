@@ -141,18 +141,8 @@ static unsigned char lower(unsigned char c)
     return c >= 'A' && c <= 'Z' ? c + 32 : c;
 }
 
-/* does name n hold f (case ignored)? */
-static unsigned char holds(const char *n, const char *f)
-{
-    unsigned char i;
-    for (; *n; ++n) {
-        for (i = 0; f[i] && lower(n[i]) == lower(f[i]); ++i)
-            ;
-        if (!f[i])
-            return 1;
-    }
-    return 0;
-}
+/* does name n hold f (case ignored)? overlay 22, for this one's room */
+#define holds(n, f) XCALL(bWrap, wrap_holds, unsigned char (*)(const char *, const char *))(n, f)
 
 /* (V571) the GEOS file tmp (its GEOS name: ".cvt" added) in the current
    folder: its first 508 bytes in buf (the directory entry, the signature
@@ -564,6 +554,11 @@ void pins_icons(void)
         strcpy(tmp, P.name);
         if (shell_is_cvt(tmp))
             tmp[strlen(tmp) - 4] = 0;
+        if (XCALL(bWrap, wrap_pin, unsigned char (*)(unsigned char))(i)) {
+            pinTile[i] = TL_BUILT + T_DOCUMENT;
+            icon_put(2, i, pic, 0);
+            continue;
+        }
         if (ChDir(P.dir) || !pinFile()) {
             /* a pin from before V71 (in /VERANDA) or V490 (in
                /VERANDA/APPS): its application moved, to /VERANDA/APPS

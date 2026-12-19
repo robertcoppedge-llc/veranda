@@ -46,7 +46,7 @@ unsigned char shell_start(unsigned char opts, const char *doc, const char *dir);
 
 struct win wins[NWIN];
 unsigned char front = 0xFF;
-unsigned char bIcons, bDesk, bTiles, bWin, bView, bDir, bFiles, bPrint, bMouse, bOps, bChrome, bBars, bTile, bWall, bDock, bLook3, bIc2, bPrg, bMenu, bWifi, bSm2;
+unsigned char bIcons, bDesk, bTiles, bWin, bView, bDir, bFiles, bPrint, bMouse, bOps, bChrome, bBars, bTile, bWall, bDock, bLook3, bIc2, bPrg, bMenu, bWifi, bSm2, bWrap, bLookW;
 unsigned char pmPool[PM_POOL];             /* (V510, progs.c) the Veranda menu's list open: its table, its texts */
 unsigned char pmOk, pmRec;                 /* (progs.c) the categories read (bits), the recent items read */
 unsigned char wallMode = W_PATTERN, wallBank, guiOn;
@@ -63,6 +63,7 @@ char tmp[NAMELEN + 24];
 char appDir[40];                        /* (V490: prg.c's app_dir, app_find) a folder programs are in */
 char str[NAMELEN + 24];
 char msg[160];
+char wrapDisp[25];                         /* wrap.c: the Run dialog's name */
 unsigned char buf[1024];                   /* copies; FindFTypes */
 struct pin P;
 unsigned char npins, deskDirty, testing, dockMin;
@@ -70,7 +71,7 @@ unsigned char allBack;                     /* (V570) win.c */
 unsigned char pinH;                        /* (V571) dir.c, look3.c */
 unsigned char ic3H;                        /* (V715) look3b.c's dir_info: the listed file, open (sort.s's ic3_own16) */
 
-unsigned char script[2048];                /* SHELL.TST */
+unsigned char script[1536];                /* SHELL.TST */
 unsigned char *part;
 unsigned char tstep;                       /* the part played */
 
@@ -1741,6 +1742,8 @@ int main(void)
     bMenu = ovl(19);            /* (V510; record 18 is icons, V492) */
     bWifi = ovl(20);            /* the menu bar's Wi-Fi icon */
     bSm2 = ovl(21);             /* the small icons that used to follow overlay 17 */
+    bWrap = ovl(22);            /* <file>.PRG.WRAP */
+    bLookW = ovl(23);           /* sidecar icons for Look 3 */
     bDock = bTile;              /* (the dock is in the tiles' overlay: V83) */
     appBank = bWin;
     RAMBANK = bWin;

@@ -134,11 +134,7 @@ unsigned char prg_run(unsigned char w)
     strcpy((char *)buf + L2, h ? tLost : tGoes);
     strcpy((char *)buf + L3, h ? tAfter : tBack);
     memcpy(buf, &runBox, sizeof runBox);
-    strcpy(msg, "Run ");
-    strcat(msg, E.name);
-    strcat(msg, "?");
-    if (testing)
-        LogText(msg);
+    XCALL(bWrap, wrap_prompt, void (*)(const char *, char *))(E.name, (char *)buf + L3);
     r5 = (unsigned int)msg;
     r6 = (unsigned int)(buf + L2);
     r7 = (unsigned int)(buf + L3);

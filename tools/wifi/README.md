@@ -37,6 +37,7 @@ In WSL Ubuntu (no sudo needed):
 
 ## Veranda Dev and x16push (phase 3)
 - x16push.py / x16push.cmd: push a build to Veranda Dev and run it (see docs/wifi-x16push-howto.md and docs/wifi-phase3-notes.md section 4).
-- devsmoke.sh: the emulator smoke test (fake modem in server mode, testprg/vdtest.c); screenshots in D:\Vintage\tools\veranda\smoke\shots.
+- devsmoke.sh: the emulator smoke test (fake modem in server mode, testprg/vdtest.c), including the `q=1` queue (`BUSY`, `SESS LIST`, `DROP`); screenshots in `build/dev-smoke/shots` unless `SHOTS` is set.
+- wraptest.py and q1test.py: host tests for `.PRG.WRAP` parsing and for x16push skipping leading `BUSY` lines.
 - listsmoke.sh: the LIST, FETCH, DEL, RMDIR and two-big-files smoke test (docs/wifi-list-fetch.md, docs/wifi-phase3-notes.md section 6). APP=<dir> and PKG=<dir> pick another Dev and another package; LSDIR=<dir> puts its work (and the emulator card) elsewhere: a card on /mnt/d makes x16emu stall and lose UART bytes, use a Linux folder.
 - iconsmoke.sh: the menu bar's Wi-Fi icon (joined, down, saved-but-down, no modem, hover and click, and a join that happens after the desktop is up). The kernel records where the icon sits and the shell draws it and asks the modem, so this one needs a package whose VERANDA.PRG and SHELL.cvt are from this tree.

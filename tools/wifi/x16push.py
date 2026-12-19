@@ -168,13 +168,26 @@ def greeting(host, port, wait, connect_wait=1.0):
         s.settimeout(wait)
         buf = b''
         end = time.time() + wait
-        while b'\n' not in buf and time.time() < end:
-            d = s.recv(256)
-            if not d:
+        saw_busy = False
+        while time.time() < end:
+            while b'\n' not in buf and time.time() < end:
+                d = s.recv(256)
+                if not d:
+                    break
+                buf += d
+            if b'\n' not in buf:
                 break
-            buf += d
-        l = buf.split(b'\n')[0].decode('latin-1').strip()
-        return l if l.startswith('VDEV1') else None
+            raw, _, buf = buf.partition(b'\n')
+            l = raw.decode('latin-1').strip()
+            if not l:
+                continue
+            if l.startswith('BUSY'):
+                if l.startswith('BUSY 0'):
+                    return None
+                # a queued Dev is still Veranda Dev; do not sit in its queue while finding
+                return 'VDEV1 last=- result=0 q=1'
+            return l if l.startswith('VDEV1') else None
+        return 'VDEV1 last=- result=0 q=1' if saw_busy else None
     except OSError:
         return None
     finally:
@@ -253,6 +266,11 @@ def connect(host, port, token, quiet=False, tries=3):
         try:
             k = Link(host, port)
             hello = k.line()
+            while hello.startswith('BUSY'):
+                if hello.startswith('BUSY 0'):
+                    k.close()
+                    raise ConnectionError('Veranda Dev queue is full (%s)' % hello)
+                hello = k.line()
             break
         except (OSError, ConnectionError):
             if n == tries - 1:

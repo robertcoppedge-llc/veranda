@@ -256,7 +256,7 @@ class Server:
                 l = socket.socket()
                 l.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 l.bind(('127.0.0.1', self.listen_port or port))
-                l.listen(2)
+                l.listen(8)
                 self.listeners[port] = l
                 self.m.log('LISTEN %d (host port %d)' % (port, self.listen_port or port))
             self.m.result(True)

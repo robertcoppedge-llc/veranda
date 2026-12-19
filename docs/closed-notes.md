@@ -2,6 +2,14 @@
 
 These are notes that were addressed (done, fixed, or dropped) and moved out of [open-notes.md](open-notes.md) on 2026-12-13. Original wording and dates are kept. Nothing here is a to-do.
 
+## Wrapper for standard PRG apps (icons, maybe a window) (Robert, 2026-12-13, t1272u)
+
+Addressed 2026-12-19. The sidecar is `<file>.PRG.WRAP` (`#VERANDA-WRAP 1`), documented in [prg-wrap.md](prg-wrap.md). The Run dialog uses `name=`, and the directory view and dock pins draw a valid sidecar icon, falling back to `*Prg`. Version 1 still launches the PRG full-screen through BASIC; `mode=windowed` is parsed and noted in the dialog. Follow-ons in the other X16 app repositories were already started from Project-X16.
+
+## Dev multi-connection protocol (`q=1`)
+
+Addressed 2026-12-19. The waiting queue from PR #8 now greets with `q=1`, sends `BUSY <pos> <n>` to a waiter and `BUSY 0 2` when the queue is full, and answers `SESS LIST` and `DROP`. `SESS` still answers `OK wait=<n>`. See docs/wifi-phase3-notes.md section 20.
+
 ## Caching a PUT while the SD card is written (Kevin, 2026-12-15)
 
 Addressed 2026-12-16 in PR #11 (https://github.com/robertcoppedge-llc/veranda/pull/11). Robert asked for the cache half after the 115200 control file died in the UART FIFO. The shared card interrupt in the same note is still open.

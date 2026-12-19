@@ -21,6 +21,7 @@ implementation permission: nothing below is built until Robert gives the go.
 | prg-wrapper | Robert, 2026-12-13 | OPEN | A wrapper for standard PRG apps: the Run dialog still shows the file name |
 | card-irq | Kevin, 2026-12-15 | OPEN | Shared card interrupt for status changes. The SD-cache half shipped 2026-12-16 |
 | file-over-512k | Robert, 2026-12-15 | RECORDED | Any file over 512 KB: Veranda's transfer limit. Not a go |
+| bbs-tool | Robert, 2026-12-19 | OPEN | Implement a BBS tool. Not a go |
 
 ### Free icons on the desktop (Robert, 2026-12-13, t1268u/t1272u)
 
@@ -56,3 +57,9 @@ Ways to handle any such file, when there is a go. Not chosen:
 
 - Raise the transfer limit, if the protocol and the card can take a larger file.
 - Split and reassemble as a general transfer: any file, in pieces, put back together on the other side. Streaming or loading in chunks is that same transfer, not a loader for one reel.
+
+### BBS tool (Robert, 2026-12-19, t18u)
+
+Recorded. Not a go. Implement a BBS tool.
+
+What the code does today: Veranda Term is the terminal for Telnet BBSes. It dials through the Wi-Fi modem, shows ANSI, keeps a scrollback, captures text, and downloads with XMODEM. Dex can start Term from a card's host. Where the tool runs, on the X16 or on the laptop, is still open.

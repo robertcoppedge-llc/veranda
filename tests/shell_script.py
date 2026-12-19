@@ -125,7 +125,7 @@ def textw(t):
 MENUS = [
     ('geos', 'Veranda', ['about', 'programs', 'recent programs', 'recent documents', 'desk accessory', 'help',
                          'shutdown']),   # (V380: Shut down...; V510, V511: Programs, the recent items)
-    ('file', 'File', ['open', 'duplicate', 'rename', 'delete', 'info', 'view', 'copy', 'move', 'put', 'print',
+    ('file', 'File', ['open', 'new folder', 'duplicate', 'rename', 'delete', 'info', 'view', 'copy', 'move', 'put', 'print',
                       'find', 'mods']),
     ('view', 'View', ['icon', 'small', 'name', 'size', 'date', 'type', 'refresh', 'up']),
     ('disk', 'Disk', ['card', 'new window', 'close', 'trash', 'empty', 'documents']),
@@ -175,7 +175,7 @@ def ok_at(m):
     return box_btn([(16, 16, 'Veranda shell'), (16, 48, m)], 0, ((1, 72),))
 
 END_STOP, END_DONE = 0, 1
-LIMIT = 2048                    # the shell's script buffer
+LIMIT = 1536                    # the shell's script buffer
 
 
 class Part:

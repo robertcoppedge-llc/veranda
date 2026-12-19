@@ -6,7 +6,7 @@ SDK   ?= ../build/sdk
 # DEFS: -DBENCH, the speed bench's shell (tools/speed_bench.sh, DECISIONS V560)
 DEFS  ?=
 CC65  := cl65 -t none --cpu 65C02 -O $(DEFS) -I $(SDK)/include --asm-include-dir $(SDK)/include
-SRC   := main.c win.c mouse.c wops.c view.c dir.c files.c print.c pins.c chrome.c tiles.c bars.c look.c wall.c dock.c look3.c look3b.c info.c prg.c progs.c wifiicon.c wifiser.s ghost.s ovl.s play.s wallmap.s clip.s cmove.s gui.s guiart.s sort.s shut.s boot.s spl.s
+SRC   := main.c win.c mouse.c wops.c view.c dir.c files.c print.c pins.c chrome.c tiles.c bars.c look.c wall.c dock.c look3.c look3b.c info.c prg.c progs.c wifiicon.c wrap.c lookwrap.c wifiser.s ghost.s ovl.s play.s wallmap.s clip.s cmove.s gui.s guiart.s sort.s shut.s boot.s spl.s
 OVLS  := shell.bin.1 shell.bin.2 shell.bin.3 shell.bin.4 shell.bin.5 shell.bin.6 shell.bin.7 shell.bin.8 shell.bin.9 shell.bin.10 shell.bin.11 shell.bin.12
 # (V510) record 19: progs.c (18 is icons3d.bin)
 
@@ -30,13 +30,15 @@ icons3c.bin: icons3s.txt $(SDK)/tools/mkicons3.py
 
 # the small icons past record 15, in their own record (21) so overlay 17
 # can use its whole bank
-icons3e.bin: icons3s.txt ../tools/mkicons3.py
-	python3 -I -B ../tools/mkicons3.py tail icons3s.txt icons3e.bin
+# The checkout's tools/, or a copy of shell/ under build/ (mkdist, the gates).
+MKICONS3 := $(shell for p in ../tools/mkicons3.py ../../tools/mkicons3.py ../../../tools/mkicons3.py ../../../../tools/mkicons3.py ../../../../../tools/mkicons3.py; do [ -f $$p ] && echo $$p && break; done)
+icons3e.bin: icons3s.txt
+	python3 -I -B $(MKICONS3) tail icons3s.txt icons3e.bin
 
 SHELL.cvt: shell.bin app.hdr icon.pbm icons3a.bin icons3b.bin icons3c.bin icons3d.bin icons3e.bin
-	python3 -I -B $(SDK)/tools/vpack.py --load 0x0801 -o SHELL.cvt app.hdr shell.bin $(OVLS) icons3a.bin icons3b.bin icons3c.bin shell.bin.16 shell.bin.17 icons3d.bin shell.bin.19 shell.bin.20 icons3e.bin
+	python3 -I -B $(SDK)/tools/vpack.py --load 0x0801 -o SHELL.cvt app.hdr shell.bin $(OVLS) icons3a.bin icons3b.bin icons3c.bin shell.bin.16 shell.bin.17 icons3d.bin shell.bin.19 shell.bin.20 icons3e.bin shell.bin.22 shell.bin.23
 
 clean:
-	rm -f *.o shell.bin shell.bin.* shell.ovf.17 shell.map SHELL.cvt icons3a.bin icons3b.bin icons3c.bin icons3d.bin icons3e.bin
+	rm -f *.o shell.bin shell.bin.* shell.ovf.17 shell.map SHELL.cvt icons3a.bin icons3b.bin icons3c.bin icons3d.bin icons3e.bin wrap.o
 
 .PHONY: all clean

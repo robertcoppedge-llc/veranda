@@ -88,7 +88,6 @@ static unsigned char bInk;                  /* start: V260; no DATA in an overla
 static unsigned char ns;
 static unsigned char plain;                 /* (V153) the plain desktop: desktop icons in DROW */
 static unsigned int tLo;
-static char sKey[NSLOT][12];
 static unsigned int sBase[NSLOT][2];            /* its tiles (0: not in VRAM), paper and desktop */
 static unsigned char sN[NSLOT];
 static unsigned char sLib[NSLOT];               /* its library bank (0: the file's own) */
@@ -141,6 +140,12 @@ static void pal(void)
 
 /* the cache emptied (tile mode on again: wall.c); o 0 none (the
    pattern), 2 a picture, 3 the plain tile desktop; the rows written */
+void ic3_setdock(unsigned char i)
+{
+    if (i < NDOCK)
+        dOk[i] = 1;
+}
+
 void ic3_reset(unsigned char o)
 {
     unsigned char k;
@@ -240,7 +245,7 @@ static void drop(unsigned char s)
             tset(sBase[s][1], n, 0);
     }
     sN[s] = FREE;
-    memset(sKey[s], 0xFF, 12);
+    XCALL(bLookW, ic3_keyff, void (*)(unsigned char))(s);
 }
 
 /* (V165) the slots nothing on the screen shows but what m says (m 0:
@@ -311,7 +316,7 @@ static unsigned char find(const char *k)
 {
     unsigned char s, h = hash(k);
     for (s = 0; s < ns; ++s)
-        if (sHash[s] == h && !memcmp(sKey[s], k, 12))
+        if (sHash[s] == h && XCALL(bLookW, ic3_keyeq, unsigned char (*)(unsigned char, const char *))(s, k))
             break;
     return s;
 }
@@ -339,8 +344,44 @@ got:
 
 #pragma static-locals (pop)
 
+static unsigned char load(const char *k, unsigned char lib);
+static void put(unsigned char x, unsigned char y, unsigned char lo, unsigned char hi);
+
 /* the record in buf (IC_LEN bytes) into slot ns for key k (or its
    slot that says none: V153); its paper tiles to VRAM; NSLOT if no room */
+unsigned char ic3_find(const char *k)
+{
+    unsigned char s = find(k);
+    return (s < ns && sN[s] < FULL) ? s : NSLOT;
+}
+
+unsigned char ic3_loadk(const char *k)
+{
+    return load(k, 0);
+}
+
+unsigned int ic3_alloc4(void)
+{
+    return talloc(4);
+}
+
+void ic3_put4(unsigned int t)
+{
+    vp = buf + 37;
+    vn = 4;
+    vput(t);
+}
+
+void ic3_map(unsigned char x, unsigned char y, unsigned char lo, unsigned char hi)
+{
+    put(x, y, lo, hi);
+}
+
+unsigned char ic3_noev(void)
+{
+    return noEv;
+}
+
 static unsigned char load(const char *k, unsigned char lib)
 {
     unsigned char s = slotFor(k), n = buf[0];
@@ -350,7 +391,7 @@ static unsigned char load(const char *k, unsigned char lib)
     t = n ? talloc(n) : 1;
     if (!t)
         return NSLOT;
-    memcpy(sKey[s], k, 12);
+    XCALL(bLookW, ic3_keyput, void (*)(unsigned char, const char *))(s, k);
     sHash[s] = hash(k);
     sN[s] = n;
     sLib[s] = lib;
@@ -377,7 +418,7 @@ static void keep(const char *k, unsigned char v)
         full = 1;
         return;
     }
-    memcpy(sKey[s], k, 12);
+    XCALL(bLookW, ic3_keyput, void (*)(unsigned char, const char *))(s, k);
     sHash[s] = hash(k);
     sN[s] = v;
     if (s == ns)
@@ -521,6 +562,9 @@ got:
 typedef unsigned char (*FEXT)(unsigned char, unsigned char);
 #define ext(w, kind) XCALL(bPrg, ic3_ext, FEXT)(w, kind)
 
+typedef unsigned char (*FSLOT)(unsigned char, unsigned char);
+#define wrapSlot(w, i) XCALL(bLookW, wrap_slot, FSLOT)(w, i)
+
 /* the slot of window w's (2: the desk's) tile t, its GEOS file's icon i
    (w 0, 1); NSLOT: none */
 static unsigned char slotOf(unsigned char w, unsigned char t, unsigned char i)
@@ -546,6 +590,8 @@ static unsigned char slotOf(unsigned char w, unsigned char t, unsigned char i)
     }
     else
         return NSLOT;
+    if (!memcmp(k, "*Prg", 4) && (s = wrapSlot(w, i)) < NSLOT)
+        goto use;
     s = find(k);
     if (s < ns && !(retry && sN[s] == FULL)) {
         full = sN[s] == FULL;
@@ -668,7 +714,8 @@ static unsigned int deskTiles(unsigned char s)
     if (!t)
         return 0;
     i = sN[s] << 5;
-    inLib(sKey[s]);                     /* (V420: its offset looked up again, no sOff) */
+    XCALL(bLookW, ic3_keyget, void (*)(unsigned char))(s);
+    inLib(k3buf);                       /* (V420: its offset looked up again, no sOff) */
     bget(libB, libO + 146, buf, i);
     for (p = buf; i; --i, ++p) {        /* (V153: the count once; it was evaluated a byte) */
         v = *p;
@@ -783,6 +830,7 @@ static void smInit(void)
 {
     unsigned char t;
     memset(smT, 0, sizeof smT);
+    XCALL(bLookW, wrap_smreset, void (*)(void))();
     shTiles();
     smKeys();
     for (t = 0; t < 13; ++t)
@@ -803,8 +851,11 @@ static unsigned char smOf(unsigned char w, unsigned char t)
     if (t & TL_BUILT) {
         if ((t &= 0x1F) >= 13)
             return 0xFF;
-        if ((i = ext(w, 0)) != 0)                /* (a document's, a category folder's: V492) */
+        if ((i = ext(w, 0)) != 0) {              /* (a document's, a category folder's: V492) */
+            if (i == 2 && w < 2 && XCALL(bLookW, wrap_sm, unsigned char (*)(unsigned char))(w))
+                return 0xFE;                    /* (the sidecar's small icon) */
             return smX[i];
+        }
         return smB[t];
     }
     if (w < 2 && i < MAXICON && (i = wSm[w][i]) != 0xFF)
@@ -819,8 +870,11 @@ unsigned char ic3_small(unsigned char cx, unsigned int y, unsigned char w, unsig
 {
     unsigned char s, k, m, lo, hi;
     unsigned int b, o;
-    if (!on || (s = smOf(w, t)) >= NSMALL)
-        return 0;
+    if (!on || (s = smOf(w, t)) >= NSMALL) {
+        if (s != 0xFE)
+            return 0;
+        return XCALL(bLookW, wrap_smdraw, unsigned char (*)(unsigned char, unsigned int, unsigned char))(cx, y, ink);
+    }
     k = bSm;
     o = SM_AT + s * SM_LEN;
     if (s >= NSM) {

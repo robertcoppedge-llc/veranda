@@ -11,9 +11,9 @@ the card's DOS ignores it). One check in Dev (del_ok in apps/dev/main.c) decides
 
 ## The greeting
 
-    VDEV1 last=<project> result=<0|1> sub=1 pull=1 del=1
+    VDEV1 last=<project> result=<0|1> sub=1 pull=1 del=1 q=1
 
-pull=1: this Dev has LIST and FETCH. del=1: it has DEL and RMDIR. A Dev without them answers ERR what? to those commands.
+pull=1: this Dev has LIST and FETCH. del=1: it has DEL and RMDIR. q=1: a waiting client is told `BUSY <pos> <n>`, and the active session may use `SESS LIST` and `DROP`. A Dev without them answers ERR what? to those commands.
 
 ## The path
 
@@ -78,8 +78,7 @@ The path is as for LIST and FETCH (absolute, "/" separators, no "." or ".."; the
 3. Names over 62 bytes, "." and ".." are left out of LIST; a name with a control byte too.
 4. The bad-name list is longer than "bad name": a path with one of  \ : * ? " = , @ $  or a control byte is refused (ERR path: ...).
 5. Dev sends the bytes without an ACK from the laptop (the proposal's first choice); the modem's packet mode paces them. No ACK <n> is needed.
-6. A wrong command still answers ERR what? (AUTH PUT INSTALL RUN GET LIST FETCH DEL RMDIR STAT BYE). One session at a time: a LIST or FETCH sent
-   while another is still going out ends the session.
+6. A wrong command still answers ERR what? (AUTH PUT INSTALL RUN GET LIST FETCH DEL RMDIR STAT SESS SHOT RESTART DROP BYE). Dev still serves one authenticated session at a time; further connections wait in a queue of two (`q=1`, `BUSY <pos> <n>`). A LIST or FETCH sent while another is still going out ends the session.
 
 7. DEL and RMDIR are not in the proposal (added 2026-12-13 at Robert's request); see above.
 
@@ -87,14 +86,13 @@ Everything else is as proposed: pull=1, "D - name", "F size name", END, "DATA si
 
 ## Errors and limits
 
-- ERR lines do not end the session. A wrong token does (as before). Two clients at once are not served: one session at a time
-  (see docs/open-notes.md, "more than one connection").
+- ERR lines do not end the session. A wrong token does (as before). One authenticated session runs at a time; two more connections may wait (`BUSY 1 1` / `BUSY 2 2`) and a fourth is refused with `BUSY 0 2` and hung up.
 - A session that sends nothing for 90 seconds is dropped by Dev (see below), also when a packet's bytes stopped short.
 - The listing is open on the card while it goes out, and the file too; nothing else is done meanwhile.
 
 ## For a C# client
 
-1. Connect, read the greeting line, check it starts with VDEV1 and has pull=1; send AUTH <token>, read OK.
+1. Connect, skip any leading `BUSY <pos> <n>` lines, read the greeting, check it starts with VDEV1 and has pull=1; send AUTH <token>, read OK. `BUSY 0 2` means the queue is full.
 2. LIST: send "LIST " + path + "\n"; read lines until "END" or a line starting with ERR; skip lines starting with "WAIT".
    A line "D - name": folder; "F size name": split the line at the first two spaces after the letter (name keeps its spaces).
 3. FETCH: send "FETCH " + path + "\n"; read lines; skip "WAIT ..."; "DATA size crc" then read exactly size bytes from the same

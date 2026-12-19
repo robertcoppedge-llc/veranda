@@ -11,11 +11,11 @@
 # Only the PIDs this script starts are stopped. Needs tools/wifi/build.sh first (build/wsl-dist).
 set -u
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
-EMU=$HOME/ci-tools/x16modem/x16emu
-ROM=/mnt/d/Vintage/tools/x16emu/linux-x86_64-r49/rom.bin
-SDK=$HOME/veranda-build/work/sdk
+EMU=${EMU:-$HOME/ci-tools/x16modem/x16emu}
+ROM=${ROM:-$HOME/ci-tools/x16/rom.bin}
+SDK=${SDK:-$REPO/build/sdk}
 PKG=${PKG:-$REPO/build/wsl-dist}
-SHOTS=/mnt/d/Vintage/tools/veranda/smoke/shots
+SHOTS=${SHOTS:-$REPO/build/dev-smoke/shots}
 export PATH="$HOME/venv-veranda/bin:$HOME/ci-tools/cc65/bin:/usr/local/bin:/usr/bin:/bin"
 export CC65_HOME=$HOME/ci-tools/cc65 LD_LIBRARY_PATH=$HOME/sdl2/lib SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
 [ -f "$PKG/VERANDA/SHELL.cvt" ] || { echo "devsmoke: run tools/wifi/build.sh first" >&2; exit 1; }
@@ -100,11 +100,11 @@ for run in listening:1 push:99; do
 		sleep 1
 		for f in inst-self restart; do sed "s/^/    $f: /" "$D/$f.txt"; done
 		[ $rcs = 0 ] && grep -q "opened again" "$D/inst-self.txt" && grep -q "sub=1" "$D/inst-self.txt" || { echo "devsmoke: FAIL installing Veranda Dev did not open the new one ($rcs)"; fail=1; }
-		[ $rcr = 0 ] && grep -q "opened again" "$D/restart.txt" && grep -q "sub=1" "$D/restart.txt" || { echo "devsmoke: FAIL RESTART did not open Veranda Dev again ($rcr)"; fail=1; }
+		[ $rcr = 0 ] && grep -q "opened again" "$D/restart.txt" && grep -q "sub=1" "$D/restart.txt" && grep -q "q=1" "$D/restart.txt" || { echo "devsmoke: FAIL RESTART did not open Veranda Dev again ($rcr)"; fail=1; }
 		[ "$(grep -ac 'VDEV RESTART' "$D/console.txt")" -ge 2 ] || { echo "devsmoke: FAIL the desktop was not asked to open Veranda Dev again"; fail=1; }
 		# a second connection waits, then is taken when the first says BYE
 		python3 - "$lport" "$TOKEN" > "$D/queue.txt" 2>&1 <<'PY' || { echo "devsmoke: FAIL the second connection was not queued"; fail=1; }
-import socket, sys
+import socket, sys, time
 port, token = int(sys.argv[1]), sys.argv[2]
 def line(s):
     b = b''
@@ -116,26 +116,54 @@ def line(s):
     return b.split(b'\n', 1)[0]
 s1 = socket.create_connection(('127.0.0.1', port), 8)
 s1.settimeout(8)
-if not line(s1).startswith(b'VDEV1'):
-    sys.exit('no greeting')
+g1 = line(s1)
+if not g1.startswith(b'VDEV1') or b'q=1' not in g1:
+    sys.exit('no q=1 greeting: %r' % g1)
 s1.sendall(('AUTH %s\n' % token).encode())
 if line(s1) != b'OK':
     sys.exit('no auth')
 s2 = socket.create_connection(('127.0.0.1', port), 8)
-s2.settimeout(2)
-try:
-    d = s2.recv(32)
-except socket.timeout:
-    d = b''
-if d.startswith(b'VDEV1'):
-    sys.exit('the second connection was served at once')
-s1.sendall(b'BYE\n')
-s2.settimeout(20)
-g = line(s2)
-s1.close(); s2.close()
-if not g.startswith(b'VDEV1'):
-    sys.exit('the waiting connection got %r' % g)
-print('queued, then', g.decode())
+s2.settimeout(8)
+b2 = line(s2)
+if b2 != b'BUSY 1 1':
+    sys.exit('queued client got %r' % b2)
+s1.sendall(b'SESS LIST\n')
+rows = [line(s1), line(s1), line(s1)]
+if not rows[0].startswith(b'S 0 active ') or rows[1] != b'S 1 queued ' + rows[1].split()[3] + b' - 0 - wait' or rows[2] != b'END':
+    sys.exit('SESS LIST %r' % rows)
+s3 = socket.create_connection(('127.0.0.1', port), 8)
+s3.settimeout(8)
+if line(s3) != b'BUSY 2 2':
+    sys.exit('second queued client was not BUSY 2 2')
+s4 = socket.create_connection(('127.0.0.1', port), 8)
+s4.settimeout(8)
+if line(s4) != b'BUSY 0 2':
+    sys.exit('full queue did not say BUSY 0 2')
+s4.close()
+s1.sendall(b'DROP 2\n')
+drop2 = line(s1)
+if drop2 != b'OK dropped 2':
+    sys.exit('DROP 2 failed: %r' % drop2)
+s3.close()
+s1.sendall(b'DROP 9\n')
+if line(s1) != b'ERR no such slot':
+    sys.exit('DROP 9 was not refused')
+s1.sendall(b'DROP\n')
+if line(s1) != b'ERR DROP <slot>|SELF':
+    sys.exit('DROP without an argument was not refused')
+s2.close()
+time.sleep(0.4)
+s1.sendall(b'SESS LIST\n')
+rows = [line(s1)]
+while rows[-1] != b'END':
+    rows.append(line(s1))
+if any(r.startswith(b'S 1 queued') for r in rows):
+    sys.exit('NO CARRIER did not prune the queued client: %r' % rows)
+s1.sendall(b'DROP SELF\n')
+if line(s1) != b'OK bye':
+    sys.exit('DROP SELF failed')
+s1.close()
+print('q=1 queue, SESS LIST, DROP, BUSY 0 2')
 PY
 		sed "s/^/    queue: /" "$D/queue.txt"
 		$PY --shot "$D/screen.vram" > "$D/shot.txt" 2>&1; rcshot=$?

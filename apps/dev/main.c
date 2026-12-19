@@ -9,7 +9,7 @@
    connection from another address is taken too: the right token drops the
    old address and this one is kept; a wrong token is hung up and the
    saved address stays:
-     X16:    VDEV1 last=<project> result=<0|1> sub=1
+     X16:    VDEV1 last=<project> result=<0|1> sub=1 pull=1 del=1 q=1
      laptop: AUTH <token>                    -> OK | ERR (hung up)
              PUT <project> <path> <size> <crc32 hex>
                                              -> GO | ERR <why>; then the bytes in
@@ -56,6 +56,9 @@
              RMDIR <path>                    -> (del=1) OK | ERR <why>: removes an empty folder. Both: the path
                                                 as LIST's: anywhere on the card, but never "/" or /DEV itself (del_ok)
              STAT                            -> OK ip=.. last=.. result=..
+             SESS                            -> OK wait=<n>
+             SESS LIST                       -> S <slot> <state> <id> <ip|-> <auth> <idle_s> <activity> ... END
+             DROP <slot>|SELF                -> OK dropped <slot> | OK bye
              BYE                             -> OK bye, hung up
    Files go to /DEV/<project>/. A PRG must load at $0801 and be 38,657
    bytes at most (Veranda's shell's limit beside the kept Veranda).
@@ -95,6 +98,7 @@ static unsigned int tb;                 /* the frame of the last packet bytes (a
 static unsigned int savblank;           /* the screen saver's delay, kept while a laptop is connected (it is 0 then) */
 static unsigned char blanked;
 static unsigned char obank;             /* the RAM bank of overlay 1 (app.hdr: overlays = banked) */
+static unsigned char qbank;             /* overlay 2: BUSY, SESS LIST, DROP */
 #define APP_PATH "/VERANDA/APPS/Internet/Veranda Dev"
 #define MAXPRG   38657UL                /* $0801 to $9EFF with the 2-byte address (shell/prg.c) */
 #define MAXFILE  0x80000UL              /* any other file: 512 KB */
@@ -108,6 +112,14 @@ static char laptop[16], token[12], last[17];
 static unsigned int port = 6464;
 static unsigned char poll;
 static const char cfgname[] = "DEV.CFG";
+static void call_q(void (*fn)(void));
+#ifdef DEV_TEST
+static void test_session_end(void);
+#endif
+
+#pragma code-name (push, "OVERLAY2")
+#pragma rodata-name (push, "OVL2RO")
+#pragma bss-name (push, "OVL2BSS")
 
 static void cfg_save(void)
 {
@@ -173,9 +185,13 @@ static void cfg_load(void)
         port = 6464;
     if (strlen(token) < 4) {
         new_token();
-        cfg_save();
+        call_q(cfg_save);
     }
 }
+
+#pragma bss-name (pop)
+#pragma rodata-name (pop)
+#pragma code-name (pop)
 
 /*---------------------------------------------------------------- window */
 static struct vrwin win = { 6, 4, 68, 52, 0, 2, VW_CLOSE | VW_FRAME | VW_SHADOW };
@@ -217,6 +233,14 @@ static void call_ovl(void (*fn)(void))
 {
     unsigned char b = RAMBANK;
     RAMBANK = obank;
+    fn();
+    RAMBANK = b;
+}
+
+static void call_q(void (*fn)(void))
+{
+    unsigned char b = RAMBANK;
+    RAMBANK = qbank;
     fn();
     RAMBANK = b;
 }
@@ -382,6 +406,14 @@ static unsigned char sink;              /* 1: the bytes are CRC'd and not writte
 static unsigned long sinkcrc;
 static unsigned int wait_id[2];        /* connections the modem is holding until this session ends */
 static unsigned char nwait;
+static unsigned char wait_busy[2];     /* 1: this queued id still needs BUSY <pos> <n> */
+static unsigned int refuse_id;         /* a 4th+ connection waiting for BUSY 0 2 then ATH */
+static unsigned int refuse_id2;        /* a further extra, hung up after the first refuse */
+static unsigned char refuse_busy;
+static unsigned char busy_op;          /* 0 idle; 1 ATC out; 2 ATT out; 3 ATC back or ATH */
+static unsigned char busy_slot;        /* 0-1 queued, 0xFF refused */
+static unsigned int busy_id;
+static char busy_line[12];
 static unsigned long shot_left;         /* bytes of VRAM still to send (0: none) */
 static unsigned char fh;                /* the file being received */
 static unsigned char vh, gh, lst;       /* the file read back from the card (verifying); FETCH: the file being read; LIST: a listing is open */
@@ -424,10 +456,39 @@ static void do_run(void);
 static void leave_new(void);
 static void modem_stop(unsigned char reset);
 
+static void busy_att(void);
+static void busy_step(void);
+static void c_sess_list(void);
+static void c_drop(char *p);
+
 static void cmd_done(unsigned char ok)
 {
     const char *c = q[qi - 1];
     op = OP_NONE;
+    if (busy_op == 1 && c[2] == 'C' && c[3] != '0') {
+        if (ok) {
+            unsigned char qb = RAMBANK;
+            RAMBANK = qbank;
+            busy_att();
+            RAMBANK = qb;
+        }
+        else {
+            if (busy_slot == 0xFF)
+                refuse_busy = 1;        /* try the hangup later; keep the id */
+            else if (busy_slot < 2)
+                wait_busy[busy_slot] = 1;
+            busy_op = 0;
+        }
+        if (qi == qn)
+            qn = qi = 0;
+        return;
+    }
+    if (busy_op == 3) {
+        busy_op = 0;
+        if (qi == qn)
+            qn = qi = 0;
+        return;
+    }
     if (c[2] == 'C' && c[3] == '0' && !c[4]) {       /* ATC0 answered: the peer is known */
         if (ok)
             session_start();
@@ -527,7 +588,19 @@ static void line_in(void)
         return;
     }
     if (!strcmp(nl, "OK") || !strcmp(nl, "ERROR")) {
-        if (op == OP_SEND) {
+        if (op == OP_SEND && busy_op == 2) {
+            op = OP_NONE;
+            if (busy_slot == 0xFF) {
+                add_num("ATH", busy_id);    /* BUSY sent or failed: still hang up */
+                refuse_id = refuse_id2;
+                refuse_id2 = 0;
+                refuse_busy = refuse_id != 0;
+                if (session)
+                    add_num("ATC", cid);
+            } else if (session)
+                add_num("ATC", cid);
+            busy_op = 3;
+        } else if (op == OP_SEND) {
             op = OP_NONE;
             txt += sendn;
             if (txt == txh)
@@ -555,14 +628,38 @@ static void line_in(void)
             add_num("ATC", pend_cid);
             add("ATC0");
         } else if (nwait < 2) {
-            wait_id[nwait++] = lnum(nl + 7);   /* the modem keeps it; this session finishes first (no log: drawing here drops UART bytes) */
-        } else
-            add_num("ATH", lnum(nl + 7));   /* the queue holds two */
+            wait_id[nwait] = lnum(nl + 7);   /* the modem keeps it; this session finishes first (no log: drawing here drops UART bytes) */
+            wait_busy[nwait] = 1;
+            ++nwait;
+        } else if (!refuse_id) {
+            refuse_id = lnum(nl + 7);       /* BUSY 0 2, then ATH, at the next safe point */
+            refuse_busy = 1;
+        } else if (!refuse_id2) {
+            refuse_id2 = lnum(nl + 7);      /* another extra: hang up after the first refuse */
+        }
         return;
     }
     if (!memcmp(nl, "NO CARRIER", 10)) {
-        if (session && (lnum(nl + 10) == cid || !lnum(nl + 10)))
+        unsigned int nid = lnum(nl + 10);
+        unsigned char wi, wj;
+        if (session && (nid == cid || !nid))
             session_end();
+        for (wi = 0; wi < nwait; ++wi)
+            if (wait_id[wi] == nid) {
+                for (wj = wi; wj + 1 < nwait; ++wj) {
+                    wait_id[wj] = wait_id[wj + 1];
+                    wait_busy[wj] = wait_busy[wj + 1];
+                }
+                --nwait;
+                break;
+            }
+        if (refuse_id && refuse_id == nid) {
+            refuse_id = refuse_id2;
+            refuse_id2 = 0;
+            refuse_busy = refuse_id != 0;
+        } else if (refuse_id2 && refuse_id2 == nid) {
+            refuse_id2 = 0;
+        }
         if (op == OP_PULL)
             op = OP_NONE;
         return;
@@ -609,10 +706,12 @@ static void step(void)
         hang_after = 1;                 /* (a stuck client must not lock the others out) */
         event("Idle for 90 seconds: the session is dropped.");
     }
-    if (!session && !pend_cid && nwait && qi == qn) {
+    if (!session && !pend_cid && nwait && qi == qn && busy_op == 0) {
         pend_cid = wait_id[0];
         wait_id[0] = wait_id[1];
+        wait_busy[0] = wait_busy[1];
         --nwait;
+        wait_busy[nwait] = 0;
         peer[0] = 0;
         add_num("ATC", pend_cid);
         add("ATC0");
@@ -655,6 +754,17 @@ static void step(void)
         session_end();
         return;
     }
+    if (busy_op == 0 && !pst && stream == 0 && op == OP_NONE && qi == qn && txt == txh &&
+        !fh && !sink && !vh && !gh && !lst && !shot_left && (session || refuse_busy || refuse_id2)) {
+        {
+            unsigned char qb = RAMBANK;
+            RAMBANK = qbank;
+            busy_step();
+            RAMBANK = qb;
+        }
+        if (busy_op)
+            return;
+    }
     if (stream == 1 && op == OP_NONE && txt == txh && qi == qn) {
         add("AT&K0");                   /* flow off; the X16 build leaves the packet flag set, so packets follow */
         stream = 2;
@@ -666,6 +776,8 @@ static void step(void)
     }
     if (stream)
         return;                         /* no XON until ATF3 is back */
+    if (busy_op)
+        return;                         /* switching connections for BUSY */
     if (pulled)
         return;                         /* a burst of XONs is already waiting on headers */
     if (session || ser_frames - t0 > 30) {      /* (listening: an XON now and then lets the modem speak) */
@@ -816,6 +928,62 @@ static unsigned char result_there(const char *p)
     return 1;
 }
 
+#pragma code-name (push, "OVERLAY2")
+#pragma rodata-name (push, "OVL2RO")
+#pragma bss-name (push, "OVL2BSS")
+
+static void busy_step(void)
+{
+    unsigned char bi;
+    if ((refuse_busy && refuse_id) || refuse_id2) {
+        if (!refuse_id) {
+            refuse_id = refuse_id2;
+            refuse_id2 = 0;
+        }
+        busy_slot = 0xFF;
+        busy_id = refuse_id;
+        strcpy(busy_line, "BUSY 0 2\n");
+        refuse_busy = 0;
+        add_num("ATC", busy_id);
+        busy_op = 1;
+        return;
+    }
+    if (!session)
+        return;
+    for (bi = 0; bi < nwait; ++bi)
+        if (wait_busy[bi]) {
+            busy_slot = bi;
+            busy_id = wait_id[bi];
+            strcpy(busy_line, "BUSY 0 0\n");
+            busy_line[5] = (char)('1' + bi);
+            busy_line[7] = (char)('0' + nwait);
+            wait_busy[bi] = 0;
+            add_num("ATC", busy_id);
+            busy_op = 1;
+            return;
+        }
+}
+
+static void busy_att(void)
+{
+    unsigned char n = (unsigned char)strlen(busy_line);
+    sendstr("ATT");
+    {
+        static char b[4];
+        utoa(n, b, 10);
+        sendstr(b);
+    }
+    ser_byte(13);
+    sendstr(busy_line);
+    op = OP_SEND;
+    busy_op = 2;
+    t0 = ser_frames;
+}
+
+#pragma bss-name (pop)
+#pragma rodata-name (pop)
+#pragma code-name (pop)
+
 static void hello(void)
 {
     static char b[64];
@@ -823,7 +991,7 @@ static void hello(void)
     strcat(b, last[0] ? last : "-");
     strcat(b, " result=");
     strcat(b, result_there(last) ? "1" : "0");
-    strcat(b, " sub=1 pull=1 del=1");     /* (subfolders in PUT; LIST and FETCH; DEL and RMDIR: the laptop looks for these) */
+    strcat(b, " sub=1 pull=1 del=1 q=1");     /* (subfolders; LIST/FETCH; DEL/RMDIR; the waiting queue) */
     out(b);
 }
 
@@ -885,25 +1053,33 @@ static void session_end(void)
     session = 0;
     hold_at = 0;
     pulled = 0;
+    busy_op = 0;
     inst = 0;
     blank_back();
     event("The connection ended.");
 #ifdef DEV_TEST
-    {
-        static char t[24];
-        unsigned int d;
-        for (d = 0; CSTK[d] == 0xA5; ++d)
-            ;
-        strcpy(t, "VDEV CSTACK ");
-        utoa(0x1C0 - d, t + 12, 10);
-        LogText(t);
-    }
-#endif
-#ifdef DEV_TEST
-    if (result_sent)
-        { LogText("VDEV TEST DONE"); asm("jmp $FFFF"); }
+    call_q(test_session_end);
 #endif
 }
+
+#ifdef DEV_TEST
+#pragma code-name (push, "OVERLAY2")
+static void test_session_end(void)
+{
+    static char t[24];
+    unsigned int d;
+    for (d = 0; CSTK[d] == 0xA5; ++d)
+        ;
+    strcpy(t, "VDEV CSTACK ");
+    utoa(0x1C0 - d, t + 12, 10);
+    LogText(t);
+    if (result_sent) {
+        LogText("VDEV TEST DONE");
+        asm("jmp $FFFF");
+    }
+}
+#pragma code-name (pop)
+#endif
 
 static char *word(char **p)
 {
@@ -936,6 +1112,8 @@ static void err(const char *s)
     event(b);
 }
 
+#pragma code-name (push, "OVERLAY2")
+#pragma rodata-name (push, "OVL2RO")
 static void c_put(char *p)
 {
     char *a = word(&p), *b = word(&p), *s = word(&p), *c = word(&p);
@@ -985,6 +1163,8 @@ static void c_put(char *p)
     else
         proto_byte(0);                  /* (an empty file: done at once) */
 }
+#pragma rodata-name (pop)
+#pragma code-name (pop)
 
 static char sroot[] = "/";          /* (a name for the DOS stays in main RAM, not in an overlay's bank) */
 
@@ -1352,7 +1532,7 @@ static void put_bytes(void)
         if (hang_after)
             return;
         if (!sink && (!fh || !fwant)) {
-            proto_byte(stage[i++]);
+            proto_byte(stage[i++]);     /* overlay 1 is mapped: INSTALL and the other commands live there */
             continue;
         }
         left = fwant - fgot;
@@ -1428,7 +1608,7 @@ static void c_run(char *p)
     strcpy(proj, a);
     strcpy(fname, b);
     strcpy(last, a);
-    cfg_save();
+    call_q(cfg_save);
     out("OK run");
     event("Running it: BASIC starts it; Veranda and Veranda Dev come back when it ends.");
     run_after = 1;
@@ -1769,6 +1949,102 @@ static void c_get(char *p)
     event("RESULT.TXT sent to the laptop.");
 }
 
+#pragma code-name (push, "OVERLAY2")
+#pragma rodata-name (push, "OVL2RO")
+#pragma bss-name (push, "OVL2BSS")
+
+static const char *activity(void)
+{
+    if (!authed)
+        return "auth";
+    if (fh)
+        return "put";
+    if (vh)
+        return "verify";
+    if (gh)
+        return "fetch";
+    if (lst)
+        return "list";
+    if (sink)
+        return "sink";
+    if (shot_left)
+        return "shot";
+    return "idle";
+}
+
+static void c_sess_list(void)
+{
+    static char b[72];
+    unsigned char i;
+    unsigned int idle;
+    strcpy(b, "S 0 active ");
+    utoa(cid, b + strlen(b), 10);
+    strcat(b, " ");
+    strcat(b, peer[0] ? peer : "-");
+    strcat(b, authed ? " 1 " : " 0 ");
+    idle = (unsigned int)((ser_frames - tb) / 60);
+    utoa(idle, b + strlen(b), 10);
+    strcat(b, " ");
+    strcat(b, activity());
+    out(b);
+    for (i = 0; i < nwait; ++i) {
+        strcpy(b, "S ");
+        b[2] = (char)('1' + i);
+        b[3] = 0;
+        strcat(b, " queued ");
+        utoa(wait_id[i], b + strlen(b), 10);
+        strcat(b, " - 0 - wait");
+        out(b);
+    }
+    out("END");
+}
+
+static void c_drop(char *p)
+{
+    char *a = word(&p);
+    unsigned char slot;
+    if (!*a) {
+        err("DROP <slot>|SELF");
+        return;
+    }
+    if (!strcmp(a, "SELF") || !strcmp(a, "0")) {
+        out("OK bye");
+        hang_after = 1;
+        return;
+    }
+    if ((a[0] == '1' || a[0] == '2') && !a[1]) {
+        slot = (unsigned char)(a[0] - '0');
+        if (slot > nwait) {
+            err("no such slot");
+            return;
+        }
+        add_num("ATH", wait_id[slot - 1]);
+        if (slot == 1) {
+            wait_id[0] = wait_id[1];
+            wait_busy[0] = wait_busy[1];
+        }
+        --nwait;
+        wait_busy[nwait] = 0;
+        {
+            char d = a[0];              /* a points into pl: save the digit before the reply overwrites it */
+            strcpy(pl, "OK dropped ");
+            pl[11] = d;
+            pl[12] = 0;
+            out(pl);
+        }
+        return;
+    }
+    if (a[0] >= '0' && a[0] <= '9' && !a[1]) {
+        err("no such slot");
+        return;
+    }
+    err("DROP <slot>|SELF");
+}
+
+#pragma bss-name (pop)
+#pragma rodata-name (pop)
+#pragma code-name (pop)
+
 static void proto_line(void)
 {
     char *p = pl, *w;
@@ -1784,7 +2060,7 @@ static void proto_line(void)
                 else
                     event("Paired with this laptop (its address is kept).");
                 strcpy(laptop, peer);
-                cfg_save();
+                call_q(cfg_save);
                 draw_head();
             }
         } else {
@@ -1797,7 +2073,12 @@ static void proto_line(void)
         hang_after = 1;
         return;
     }
-    if (!strcmp(w, "PUT")) c_put(p);
+    if (!strcmp(w, "PUT")) {
+        unsigned char qb = RAMBANK;
+        RAMBANK = qbank;
+        c_put(p);
+        RAMBANK = qb;
+    }
     else if (!strcmp(w, "SINK")) c_sink(p);
     else if (!strcmp(w, "LIST")) c_list(p);
     else if (!strcmp(w, "FETCH")) c_fetch(p);
@@ -1835,11 +2116,26 @@ static void proto_line(void)
     else if (!strcmp(w, "SHOT"))
         ask_shot();
     else if (!strcmp(w, "SESS")) {
-        strcpy(b, "OK wait=");
-        utoa(nwait, b + 8, 10);
-        out(b);
-    } else
-        err("what? (AUTH PUT SINK INSTALL RUN GET LIST FETCH DEL RMDIR STAT BYE)");
+        char *a = word(&p);
+        if (!strcmp(a, "LIST")) {
+            unsigned char qb = RAMBANK;
+            RAMBANK = qbank;
+            c_sess_list();
+            RAMBANK = qb;
+        }
+        else {
+            strcpy(b, "OK wait=");
+            utoa(nwait, b + 8, 10);
+            out(b);
+        }
+    } else if (!strcmp(w, "DROP")) {
+        unsigned char qb = RAMBANK;
+        RAMBANK = qbank;
+        c_drop(p);
+        RAMBANK = qb;
+    }
+    else
+        err("what? (AUTH PUT SINK INSTALL RUN GET LIST FETCH DEL RMDIR STAT SESS SHOT RESTART DROP BYE)");
 }
 
 static void proto_byte(unsigned char c)
@@ -2463,8 +2759,8 @@ static void m_laptop(void)
 static void m_token(void)
 {
     GotoFirstMenu();
-    new_token();
-    cfg_save();
+    call_q(new_token);
+    call_q(cfg_save);
     draw_head();
     say("A new token: give it to x16push (--token).");
 }
@@ -2472,7 +2768,7 @@ static void m_poll(void)
 {
     GotoFirstMenu();
     poll ^= 1;
-    cfg_save();
+    call_q(cfg_save);
     draw_head();
     say(poll ? "Polling is kept on, but not built yet: the X16 still only listens." : "Polling off: push only.");
 }
@@ -2499,7 +2795,7 @@ static void key(void)
         else if (k == 13) {
             entry = E_NONE;
             strcpy(laptop, ebuf);
-            cfg_save();
+            call_q(cfg_save);
             draw_head();
         } else if (k == KEY_LEFT) {
             if (elen)
@@ -2540,6 +2836,9 @@ int main(void)
 #endif
     LoadOverlay(1, 0);
     obank = r1L;
+    LoadOverlay(2, 0);
+    qbank = r1L;
+    RAMBANK = obank;
     vr_alert_icon = vr_icon;
     theme_load();
     theme_palette();
@@ -2552,7 +2851,12 @@ int main(void)
     top = vr_win_top(&win);
     bottom = vr_win_bottom(&win);
     call_ovl(crc_init);                 /* the CRC-8 table is in the overlay's bank */
-    cfg_load();
+    {
+        unsigned char qb = RAMBANK;
+        RAMBANK = qbank;
+        cfg_load();
+        RAMBANK = qb;
+    }
     call_ovl(link_init);
     strcpy(msg, "Looking for the Wi-Fi card...");
     modem_start();

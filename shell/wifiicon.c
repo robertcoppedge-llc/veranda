@@ -429,7 +429,7 @@ void wifi_idle(unsigned char quiet)
 
 /* A PRG launch leaves a return AUTOBOOT so a BASIC cold start still comes
    back, and puts the folder's own file back on the next desktop. A
-   NAME.WRAP beside the PRG can set the name in the Run dialog. Pins and
+   <file>.PRG.WRAP beside the PRG can set the name in the Run dialog. Pins and
    New folder live here too: overlay 17 has the icon library after its code. */
 static const unsigned char coldPrg[] = {
     0x01, 0x08, 0x18, 0x08, 0x0A, 0x00, 0xCE, 0x81, 0x22, 0x43, 0x44, 0x3A, 0x2F, 0x56,
@@ -504,38 +504,7 @@ void prg_cold_back(void)
 
 void prg_wrap(void)
 {
-    unsigned char h, k;
-    unsigned int n, i;
-    char fn[20];
-    const char *e = strrchr(E.name, '.');
-    const char *use = E.name;
-    char title[17];
-    strcpy(title, E.name);
-    if (e && e - E.name <= 12) {
-        memcpy(fn, E.name, (unsigned)(e - E.name));
-        fn[e - E.name] = 0;
-        strcat(fn, ".WRAP");
-        h = FOpen(fn, 'r');
-        if (h >= 2 && h <= 9) {
-            n = dosStatus < 20 ? FRead(h, buf + 700, 80) : 0;
-            FClose(h);
-            buf[700 + (n < 80 ? n : 80)] = 0;
-            for (i = 0; i + 5 < n; ++i)
-                if (!memcmp(buf + 700 + i, "name=", 5)) {
-                    k = 0;
-                    i += 5;
-                    while (buf[700 + i] && buf[700 + i] != 10 && buf[700 + i] != 13 && k < 16)
-                        title[k++] = buf[700 + i++];
-                    title[k] = 0;
-                    if (k)
-                        use = title;
-                    if (testing && k)
-                        LogText("SHELL WRAP");
-                    break;
-                }
-        }
-    }
-    strcat(msg, use);
+    strcat(msg, XCALL(bWrap, wrap_title, const char *(*)(const char *))(E.name));
 }
 
 void prg_pin_start(unsigned char p)

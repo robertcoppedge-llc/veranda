@@ -105,7 +105,8 @@ struct win {
     char find[FINDLEN + 1];             /* the search: names holding it */
     char path[PATHMAX + 1];
     unsigned char order[MAXE];
-    unsigned char pad[256 - 225];       /* (V270: 256 bytes, so wins[w] is a shift, not a multiply) */
+    unsigned char wrapAny;              /* (large-folder fix) ".WRAP" sidecars in this folder: 0 not looked yet, 1 none, 2 some (or a search) */
+    unsigned char pad[256 - 226];       /* (V270: 256 bytes, so wins[w] is a shift, not a multiply) */
 };
 #define HISTAT  (MAXE * 64)             /* the history in the window's bank: */
 #define HISTN   8                       /* 8 paths of 64 bytes */

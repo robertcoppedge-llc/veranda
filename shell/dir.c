@@ -80,9 +80,13 @@ static void header(const char *t)
 }
 
 /* a line into E; 0 if it is not an entry */
+#pragma bss-name (push, "OVL3BSS")
+static unsigned char wrapSeen;     /* (large-folder fix) dir_line: the listing had a ".WRAP" name */
+#pragma bss-name (pop)
+
 unsigned char dir_line(char *t)
 {
-    char *q = strchr(t, '"'), *n;
+    char *q = strchr(t, '"'), *n, *e;
     unsigned char l, i, s;
     if (!q) {
         freeSpace(de[1] | de[2] << 8, t);
@@ -98,6 +102,10 @@ unsigned char dir_line(char *t)
         return 0;                       /* (., .. and hidden names: .SYSTEM) */
     memset(&E, 0, sizeof E);
     strcpy(E.name, n);
+    e = n + l - 5;                              /* (large-folder fix) a PRG's sidecar ".WRAP", any case */
+    if (l > 5 && e[0] == '.' && ((e[1] | 32) == 'w') && ((e[2] | 32) == 'r')
+        && ((e[3] | 32) == 'a') && ((e[4] | 32) == 'p'))
+        wrapSeen = 1;
     while (*q == ' ')
         ++q;
     E.type = q[0] == 'D' && q[1] == 'I' && q[2] == 'R' ? 'D' : 'F';
@@ -226,6 +234,8 @@ void dir_read(unsigned char w)
             ent_put(w, n++);
         }
         /* the whole listing first (DECISIONS V16), then the info blocks */
+        wrapSeen = 0;                   /* (large-folder fix) dir_line sets it on a ".WRAP" sidecar */
+        XCALL(bWrap, wrap_forget, FV)();   /* (large-folder fix) and the sidecar caches: a folder listed again may have new ones */
         if (DirOpen("=L") == 0) {
 #ifdef RAWLOG
 #endif
@@ -239,7 +249,9 @@ void dir_read(unsigned char w)
                     header((char *)de + 3);
                     continue;
                 }
-                if (!dir_line((char *)de + 3) || n >= MAXE || (p->find[0] && !holds(E.name, p->find)))
+                if (!dir_line((char *)de + 3))
+                    continue;
+                if (n >= MAXE || (p->find[0] && !holds(E.name, p->find)))
                     continue;
                 ent_put(w, n++);
                 ++p->nfiles;
@@ -247,9 +259,12 @@ void dir_read(unsigned char w)
                     p->used += E.size;
             }
         }
+        p->wrapAny = wrapSeen ? 2 : 1;  /* (large-folder fix) 1: no sidecar here, no lookup when a PRG is drawn */
         p->n = n;
         XCALL(bMenu, dir_more, FB)(w);  /* (V512: a search in APPS, its folders; p->first kept on the entries) */
         n = p->n;
+        if (p->find[0])                 /* (large-folder fix) a search in APPS lists its category folders' files too */
+            p->wrapAny = 2;
         if (lazy)
             sort_win(w);
         /* (V165) the info blocks (look3b.c: each file opened once), with
@@ -377,7 +392,7 @@ unsigned char desk_load(unsigned char pinsOnly)
         if (!v)                         /* (V176: no desk file, the list; the gates: test_hook) */
             wins[1].view = iconDef ? V_ICON : V_LIST;
         if (v < 4 && !npins)            /* (V163) nothing pinned ever: the defaults */
-            XCALL(bDir, pins_default, FV)();
+            XCALL(bLookW, pins_default, FV)();
     } else if (ch)
         pins_icons();
     ChDir(curDirName);

@@ -75,6 +75,10 @@ unsigned char wrap_slot(unsigned char w, unsigned char i)
     s = XCALL(bLook3, ic3_find, unsigned char (*)(const char *))(key);
     if (s < NSLOT)
         return s;
+    /* (large-folder fix) a window's folder whose listing had no ".WRAP": no
+       sidecar, and no failed FOpen, which reads the whole folder on the card */
+    if (w < 2 && wins[w].wrapAny == 1)
+        return NSLOT;
     if (!XCALL(bWrap, wrap_have_icon, FHAVE)(dir, name, 0))
         return NSLOT;
     s = XCALL(bLook3, ic3_loadk, unsigned char (*)(const char *))(key);
@@ -86,6 +90,8 @@ unsigned char wrap_slot(unsigned char w, unsigned char i)
 unsigned char wrap_sm(unsigned char w)
 {
     if (w >= 2)
+        return 0;
+    if (wins[w].wrapAny == 1)           /* (large-folder fix: as wrap_slot) */
         return 0;
     if (!XCALL(bWrap, wrap_have_icon, FHAVE)(wins[w].path, E.name, 1))
         return 0;

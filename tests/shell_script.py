@@ -134,6 +134,7 @@ MENUS = [
     ('options', 'Options', ['640x480', '640x240', '320x240', 'prefs', 'pin',  # (V180: Preferences..., was the pattern)
                             # (pin: "Pin to the dock", V91)
                   'unpin', 'basic', 'quit']),
+    ('help', 'Help', ['help', 'manual', 'about']),
 ]
 MENU_X, MENU_ITEMS, MENU_LIM = {}, {}, {}
 _b = 0

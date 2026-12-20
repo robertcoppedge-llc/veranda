@@ -1,0 +1,11 @@
+# Veranda application header (tools/vpack.py)
+name        = Veranda Help
+class       = VerandaHelp
+version     = 1.0
+author      = Veranda
+description = Illustrated guide to Veranda with Table of Contents, paging, diagrams and About Veranda.
+mode        = 640x480
+api         = 6
+icon        = icon.pbm
+tile        = tile.txt
+icon3       = icon.txt

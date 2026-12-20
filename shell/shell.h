@@ -185,7 +185,8 @@ void prg_mkdir(void);                             /* wifiicon.c: a new folder in
 void prg_pin(void);                               /* wifiicon.c: pin the selected application or PRG */
 void prg_pin_start(unsigned char p);              /* wifiicon.c: start pin p */
 void prg_cold_arm(const char *dir);               /* wifiicon.c: return AUTOBOOT for a cold start */
-void prg_cold_back(void);                         /* wifiicon.c: put the folder's AUTOBOOT back */
+void prg_cold_back(void);
+unsigned char help_launch(unsigned char about);                         /* wifiicon.c: put the folder's AUTOBOOT back */
 void prg_wrap(void);                              /* wifiicon.c: append the Run name onto msg */
 unsigned char wrap_load(const char *name);        /* wrap.c: 1 if <name>.WRAP is a valid #VERANDA-WRAP 1 */
 const char *wrap_title(const char *name);         /* wrap.c: name= or the file name */

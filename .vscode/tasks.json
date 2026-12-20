@@ -16,6 +16,17 @@
       }
     },
     {
+      "label": "Veranda: debug build (WSL)",
+      "type": "shell",
+      "command": "${workspaceFolder}\\tools\\build-debug.cmd",
+      "group": "build",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      }
+    },
+    {
       "label": "Veranda: check the 1.0.8 build reproduces",
       "type": "shell",
       "command": "${workspaceFolder}\\tools\\wifi\\repro-check.cmd",

@@ -572,3 +572,23 @@ void prg_mkdir(void)
     }
     shell_warn("Could not make the folder.");
 }
+
+unsigned char help_launch(unsigned char about)
+{
+    static const char *const dirs[2] = { "/VERANDA/APPS/Tools", "/VERANDA/APPS" };
+    unsigned char i;
+    for (i = 0; i < 2; ++i) {
+        strcpy(appDir, dirs[i]);
+        if (!ChDir(appDir)) {
+            strcpy(tmp, "Veranda Help");
+            if (!FindFile(tmp)) {
+                shell_keep();
+                strcpy(str, about ? "ABOUT" : "HELP");
+                startDoc(appDir);
+                return 1;
+            }
+        }
+    }
+    ChDir((char *)curDirName);
+    return 0;
+}

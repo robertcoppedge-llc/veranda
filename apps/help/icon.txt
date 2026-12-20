@@ -1,0 +1,34 @@
+# Veranda Help: Look 3 colour icon (32 x 32)
+icon Veranda Help
+................................
+................................
+....KKKKKKKKKKKKKKKKKKKKKKKK....
+...KbbbbbbbbbbbbbbbbbbbbbbbbK...
+..KbccccccccccccccccccccccccbK..
+..KbcddddddddddddddddddddddcbK..
+..KbcddddddddKKKKKKddddddddcbK..
+..KbcdddddddKKaaaaKKdddddddcbK..
+..KbcddddddKKaKKKKaKKddddddcbK..
+..KbcddddddKKaKddKaKKddddddcbK..
+..KbcddddddKKKdddKaKKddddddcbK..
+..KbcdddddddddddKKaKKddddddcbK..
+..KbcddddddddddKKaKKdddddddcbK..
+..KbcdddddddddKKaKKddddddddcbK..
+..KbcdddddddddKKaKdddddddddcbK..
+..KbcdddddddddKKKKdddddddddcbK..
+..KbcddddddddddddddddddddddcbK..
+..KbcdddddddddKKKKdddddddddcbK..
+..KbcdddddddddKaaKdddddddddcbK..
+..KbcdddddddddKKKKdddddddddcbK..
+..KbcddddddddddddddddddddddcbK..
+..KbcddKKKKKKKKKKKKKKKKKKddcbK..
+..KbcddddddddddddddddddddddcbK..
+..KbcddKKKKKKKKKKKKKKKKKKddcbK..
+..KbcddddddddddddddddddddddcbK..
+..KbccccccccccccccccccccccccbK..
+...KbbbbbbbbbbbbbbbbbbbbbbbbK...
+....KKKKKKKKKKKKKKKKKKKKKKKK....
+................................
+................................
+................................
+................................

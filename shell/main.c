@@ -656,6 +656,8 @@ static void dyn(unsigned char i);
 static void update(void);
 static void desk(void);
 static void help(void);
+static void helpText(void);
+static void aboutVeranda(void);
 static void shutdown(void);
 static void openSel(void);
 static void newFolder(void);
@@ -771,7 +773,11 @@ static VMENU(8) optMenu = { 15, 0, 0, 0, V | 8, {
     { "Unpin", MENU_ACTION, unpin },
     { "\x1f" "BASIC (keep Veranda)", MENU_ACTION, basic },
     { "Quit Veranda\tCtrl Q", MENU_ACTION, quit } } };
-#define NMAIN 7
+static VMENU(3) helpMenu = { 15, 0, 0, 0, V | 3, {
+    { "Veranda Help\tF1", MENU_ACTION, help },
+    { "Manual (text)", MENU_ACTION, helpText },
+    { "\x1f" "About Veranda", MENU_ACTION, aboutVeranda } } };
+#define NMAIN 8
 static VMENU(NMAIN) mainMenu = { 0, 14, 0, 0, HORIZONTAL | UN_CONSTRAINED | NMAIN, {
     { "Veranda", SUB_MENU, &geosMenu },
     { "File", SUB_MENU, &fileMenu },
@@ -779,7 +785,8 @@ static VMENU(NMAIN) mainMenu = { 0, 14, 0, 0, HORIZONTAL | UN_CONSTRAINED | NMAI
     { "Disk", SUB_MENU, &diskMenu },
     { "Select", SUB_MENU, &selectMenu },
     { "Page", SUB_MENU, &pageMenu },
-    { "Options", SUB_MENU, &optMenu } } };
+    { "Options", SUB_MENU, &optMenu },
+    { "Help", SUB_MENU, &helpMenu } } };
 
 /* (V146) the menus' sizes (look3.c: overlay 12, for room) */
 static void menus(void)
@@ -1298,7 +1305,7 @@ static void viewStr(void)
 /* veranda/help: the manual's first page (docs/manual, tools/mkhelp.py:
    plain text in /VERANDA/HELP, DECISIONS V134) in View; Esc there lists
    the manual's other parts */
-static void help(void)
+static void helpText(void)
 {
     GotoFirstMenu();
     shell_keep();
@@ -1307,6 +1314,20 @@ static void help(void)
     viewStr();
     strcpy((char *)curDirName, wins[front == 0xFF ? 0 : front].path);   /* (it did not start) */
     ChDir(curDirName);
+}
+
+static void help(void)
+{
+    GotoFirstMenu();
+    if (!XCALL(bWifi, help_launch, RB)(0))
+        helpText();
+}
+
+static void aboutVeranda(void)
+{
+    GotoFirstMenu();
+    if (!XCALL(bWifi, help_launch, RB)(1))
+        dlg(&aboutBox);
 }
 
 /* a double click on entry idx of window w (it is in front) */

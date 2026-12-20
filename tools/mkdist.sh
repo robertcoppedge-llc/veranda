@@ -196,6 +196,7 @@ app apps/ask "$V/APPS/AI" "Ask.cvt=Veranda Ask.cvt"
 cp tools/chatgpt_signin.py "$DEST/PC/chatgpt_signin.py"
 app apps/disktools "$V/APPS/Tools" "DiskTools.cvt=Disk Tools.cvt"
 app apps/about "$V/APPS/Tools" "About.cvt=About this X16.cvt"
+app apps/help "$V/APPS/Tools" "Help.cvt=Veranda Help.cvt"
 # MIDI Player (DECISIONS V205): MooingLemur's Melodius MIDI engine and
 # ZSMKit (MIT) built from apps/midiplay/vendor
 app apps/midiplay "$V/APPS/Music and Video" "MIDIPlay.cvt=MIDI Player.cvt"
@@ -252,6 +253,7 @@ cp "$WORK/manual/VeraBASIC-reference-card.pdf" "$V/HELP/Reference card.pdf"
 # Veranda's own manual (docs/manual) as plain text, for View: the shell's
 # Veranda > Help opens "Veranda manual.txt" (DECISIONS V134: tools/mkhelp.py)
 $PY tools/mkhelp.py "$V/HELP" || die "the manual (mkhelp.py)"
+$PY tools/mkguide.py "$V/HELP/GUIDE.VHP" || die "the help guide (mkguide.py)"
 X="$DEST/DOCUMENTS/VeraBASIC Examples"
 cp docs/vbasic/examples/notes.bas "$X/Notes.bas"
 cp docs/vbasic/examples/dice.bas "$X/Dice.bas"

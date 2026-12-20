@@ -3,6 +3,8 @@
 #   make api        build/gen/* and docs/API.md from api/veranda.api
 #   make gates      every gate so far
 #   make sdk        the SDK into build/sdk (SDKDIR=...); its gate: tools/gate_sdk.sh
+#   make debug      the debug build: the SD-card package plus debug-symbols/ and
+#                   BUILD-INFO.txt in build/debug-dist (tools/build-debug.sh)
 #   make shell      shell/SHELL.cvt, built with the SDK; its gate: tools/gate_shell.sh
 #   make vbasic     VeraBASIC's generated tables, help and reference from vbasic/keywords.tbl;
 #                   its gates: tools/gate_vb_spec.sh (the table, G1, G2), gate_vb_core.sh and
@@ -34,8 +36,11 @@ sdk: api all
 shell: sdk
 	$(MAKE) -C shell SDK=$(abspath $(SDKDIR))
 
+debug:
+	bash tools/build-debug.sh
+
 clean:
 	rm -rf build
 	$(MAKE) -C shell clean
 
-.PHONY: all api gates sdk shell vbasic clean
+.PHONY: all api gates sdk shell vbasic debug clean

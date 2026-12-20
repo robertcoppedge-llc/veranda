@@ -19,6 +19,15 @@ static unsigned char llen, ltrunc, seen_hdr, bad_hdr;
 static unsigned int nread;
 static unsigned char fh, have, have_icon, have_small, mode_win;
 static char last_dir[PATHMAX + 1], last_name[NAMELEN + 1];
+/* (large-folder fix) the last sidecar lookups that found no valid sidecar,
+   NW negative answers, so drawing a PRG's icon again (a selection, a
+   redraw) does not open and fail again: a failed open reads the whole
+   folder on the card. wrapSlot caches a sidecar's icon once it is loaded,
+   so only the misses repeat. Cleared when a folder is listed again
+   (wrap_scan, lookwrap.c), so a sidecar copied or deleted there is seen. */
+#define NW 3
+static char no_dir[NW][PATHMAX + 1], no_name[NW][NAMELEN + 1];
+static unsigned char no_n, no_i;
 static char disp[25], args[33];
 static unsigned char icon32[32][32], small16[16][16];
 static unsigned char packed[658];
@@ -281,6 +290,16 @@ static unsigned char wrap_name_ok(const char *name)
     return (e[0] == '.') && ((e[1] | 32) == 'p') && ((e[2] | 32) == 'r') && ((e[3] | 32) == 'g');
 }
 
+static void no_put(const char *name)
+{
+    strcpy(no_name[no_i], name);
+    strcpy(no_dir[no_i], (char *)curDirName);
+    if (no_n < NW)
+        ++no_n;
+    if (++no_i == NW)
+        no_i = 0;
+}
+
 /* 1: a valid #VERANDA-WRAP 1 sidecar for name in the current folder */
 unsigned char wrap_load(const char *name)
 {
@@ -289,14 +308,19 @@ unsigned char wrap_load(const char *name)
         return 0;
     if (have && !strcmp(last_name, name) && !strcmp(last_dir, (char *)curDirName))
         return 1;
+    for (i = 0; i < no_n; ++i)
+        if (!strcmp(no_name[i], name) && !strcmp(no_dir[i], (char *)curDirName))
+            return 0;
     reset_parse();
     strcpy(last_name, name);
     strcpy(last_dir, (char *)curDirName);
     strcpy(tmp, name);
     strcat(tmp, ".WRAP");
     fh = FOpen(tmp, 'r');
-    if (fh < 2 || fh > 9)
+    if (fh < 2 || fh > 9) {
+        no_put(name);
         return 0;
+    }
     while (nread < WRAPMAX) {
         n = (unsigned char)(WRAPMAX - nread > 64 ? 64 : WRAPMAX - nread);
         n = (unsigned char)FRead(fh, buf, n);
@@ -314,6 +338,7 @@ unsigned char wrap_load(const char *name)
     FClose(fh);
     if (!have || bad_hdr) {
         have = 0;
+        no_put(name);
         return 0;
     }
     if (!disp[0])
@@ -457,6 +482,7 @@ void wrap_prompt(const char *name, char *line3)
 
 void wrap_forget(void)
 {
+    no_n = no_i = 0;
     have = 0;
     last_name[0] = 0;
 }

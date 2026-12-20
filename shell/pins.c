@@ -89,8 +89,8 @@ void pin_drop(unsigned char i, unsigned char at)
 /* (overlay 3, with dir.c, for the room) the programs pinned on a first
    start, those that are in /VERANDA/APPS (the gates': only with PINS.DEF
    in the top folder) */
-#pragma code-name (push, "OVERLAY3")
-#pragma rodata-name (push, "OVL3RO")
+#pragma code-name (push, "OVERLAY23")   /* (large-folder fix: overlay 3 needs the room) */
+#pragma rodata-name (push, "OVL23RO")
 static const char defs[] = "Veranda Write\0Veranda Edit\0Paint\0Veranda Web\0Veranda Shop\0Term\0";   /* (V488: Web and the Shop, Gemini and Ask optional now) */
 #pragma rodata-name (pop)
 

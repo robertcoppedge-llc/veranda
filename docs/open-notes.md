@@ -21,6 +21,7 @@ implementation permission: nothing below is built until Robert gives the go.
 | card-irq | Kevin, 2026-12-15 | OPEN | Shared card interrupt for status changes. The SD-cache half shipped 2026-12-16 |
 | file-over-512k | Robert, 2026-12-15 | RECORDED | Any file over 512 KB: Veranda's transfer limit. Not a go |
 | bbs-tool | Robert, 2026-12-19 | OPEN | Implement a BBS tool. Not a go |
+| file-cap-120 | Robert, 2026-12-20 | OPEN | Folder windows list at most 120 entries (MAXE); large folders silently hide the rest |
 
 ### Free icons on the desktop (Robert, 2026-12-13, t1268u/t1272u)
 
@@ -52,3 +53,13 @@ Ways to handle any such file, when there is a go. Not chosen:
 Recorded. Not a go. Implement a BBS tool.
 
 What the code does today: Veranda Term is the terminal for Telnet BBSes. It dials through the Wi-Fi modem, shows ANSI, keeps a scrollback, captures text, and downloads with XMODEM. Dex can start Term from a card's host. Where the tool runs, on the X16 or on the laptop, is still open.
+
+### Folder windows cap at 120 entries (MAXE = 120) (Robert, 2026-12-20)
+
+Recorded. Not a go. Veranda folder windows currently cap at `MAXE = 120` entries (`shell/shell.h:44`). The count includes the `..` entry, so a folder shows at most 119 files. Entries after that are dropped while the folder is listed (`shell/dir.c:254`) and nothing tells the user.
+
+Why it matters: large folders silently hide entries. Star Trek's folder has 351 to 493 files, so only the first 119 entries in FAT directory order are shown. Which files are hidden depends on that order, so a `.PRG` such as `STARTREK.PRG` can be missing from the window even though it is on the card. The status bar's file count also stops at the cap.
+
+What needs to be addressed: decide how a folder window should handle more than 120 entries. Options include raising `MAXE` (each entry costs window-bank space and order arrays), listing large folders in pages read on demand, or at least showing that entries were left out. Until then, the cap stays and large folders can hide files.
+
+Related: the large-folder `.PRG` double-click fix notices `.WRAP` sidecars during this same listing, so a sidecar past the cap is not seen. In that case the sidecar icon is not shown, but the Run dialog still reads the sidecar when the PRG is opened.
